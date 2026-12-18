@@ -354,7 +354,12 @@ async def dry_run(request: Request, req: DryRunRequest):
     if not security.validate_remediation_id(req.remediation_id):
         raise HTTPException(status_code=422, detail="Invalid remediation_id format")
     result = await run_in_threadpool(remediator.preview, req.remediation_id)
-    security.audit_log("dry-run", _client(request), remediation_id=req.remediation_id, result="success")
+    security.audit_log(
+        "dry-run",
+        _client(request),
+        remediation_id=req.remediation_id,
+        result="blocked" if result.get("blocked") else "success",
+    )
     return result
 
 
@@ -369,7 +374,9 @@ async def remediate(request: Request, req: RemediateRequest):
         security.audit_log("apply", client, remediation_id=req.remediation_id, result="rate_limited")
         return JSONResponse(status_code=429, content={"detail": "Too many apply operations"})
     result = await run_in_threadpool(remediator.apply, req.remediation_id, req.confirm)
-    security.audit_log("apply", client, remediation_id=req.remediation_id, result="success")
+    security.audit_log(
+        "apply", client, remediation_id=req.remediation_id, result="success" if result.get("ok") else "failed"
+    )
     return result
 
 
@@ -410,7 +417,7 @@ async def rollback(request: Request, req: RollbackRequest):
         security.audit_log("rollback", client, result="rate_limited")
         return JSONResponse(status_code=429, content={"detail": "Too many rollback operations"})
     result = await run_in_threadpool(remediator.rollback, req.snapshot_id)
-    security.audit_log("rollback", client, result="success")
+    security.audit_log("rollback", client, result="success" if result.get("ok") else "failed")
     return result
 
 

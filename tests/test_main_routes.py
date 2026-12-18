@@ -117,6 +117,41 @@ def test_rollback_validates_id(client, monkeypatch):
     assert ok.status_code == 200
 
 
+def test_a_failed_apply_is_audited_as_failed_not_success(client, monkeypatch):
+    """Regression (SW-13): the apply route hardcoded result="success" in the audit log regardless of what
+    apply() actually returned, so a failed remediation (ok: False) was still recorded as a success."""
+    monkeypatch.setattr(remediator, "apply", lambda rid, confirm: {"ok": False, "message": "boom"})
+    logged = []
+    monkeypatch.setattr(security, "audit_log", lambda *args, **kwargs: logged.append(kwargs))
+    resp = client.post("/api/remediate", json={"remediation_id": "ufw_baseline", "confirm": True}, headers=CSRF)
+    assert resp.status_code == 200 and resp.json()["ok"] is False
+    assert logged[-1]["result"] == "failed"
+
+
+def test_a_successful_apply_is_audited_as_success(client, monkeypatch):
+    monkeypatch.setattr(remediator, "apply", lambda rid, confirm: {"ok": True, "message": "applied"})
+    logged = []
+    monkeypatch.setattr(security, "audit_log", lambda *args, **kwargs: logged.append(kwargs))
+    client.post("/api/remediate", json={"remediation_id": "ufw_baseline", "confirm": True}, headers=CSRF)
+    assert logged[-1]["result"] == "success"
+
+
+def test_a_failed_rollback_is_audited_as_failed_not_success(client, monkeypatch):
+    monkeypatch.setattr(remediator, "rollback", lambda sid: {"ok": False, "message": "recovery required"})
+    logged = []
+    monkeypatch.setattr(security, "audit_log", lambda *args, **kwargs: logged.append(kwargs))
+    client.post("/api/rollback", json={"snapshot_id": "20261121T093000_ufw_baseline"}, headers=CSRF)
+    assert logged[-1]["result"] == "failed"
+
+
+def test_a_blocked_dry_run_is_audited_as_blocked_not_success(client, monkeypatch):
+    monkeypatch.setattr(remediator, "preview", lambda rid: {"blocked": True, "blocked_reason": "nope"})
+    logged = []
+    monkeypatch.setattr(security, "audit_log", lambda *args, **kwargs: logged.append(kwargs))
+    client.post("/api/dry-run", json={"remediation_id": "ufw_baseline"}, headers=CSRF)
+    assert logged[-1]["result"] == "blocked"
+
+
 def test_post_requires_csrf_header_and_known_host(client):
     assert client.post("/api/dry-run", json={"remediation_id": "ufw_baseline"}).status_code == 403
     assert client.get("/api/status", headers={"Host": "evil.example"}).status_code == 403
