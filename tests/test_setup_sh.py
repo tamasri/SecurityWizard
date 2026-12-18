@@ -43,6 +43,17 @@ def test_setup_sh_drops_unused_ptrace_capability():
     assert caps == {"CAP_DAC_READ_SEARCH", "CAP_NET_ADMIN", "CAP_CHOWN", "CAP_FOWNER", "CAP_DAC_OVERRIDE"}
 
 
+def test_setup_sh_pins_pip_and_requires_hashes():
+    """Regression (SW-26): pip was upgraded with no version pin (not reproducible across installs), and
+    requirements.txt -- hash-locked -- was installed without --require-hashes, relying on pip's own
+    auto-detection rather than an explicit, enforced guarantee."""
+    with open("setup.sh", "r", encoding="utf-8") as f:
+        content = f.read()
+    assert '"pip==' in content
+    assert "pip install --upgrade pip\n" not in content
+    assert "pip install --require-hashes -r requirements.txt" in content
+
+
 def test_setup_sh_apt_update_not_fatal():
     with open("setup.sh", "r", encoding="utf-8") as f:
         content = f.read()

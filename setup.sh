@@ -51,11 +51,14 @@ case "$cmd" in
       echo "Error: venv python not found at ./venv/bin/python." >&2
       exit 1
     fi
-    ./venv/bin/pip install --upgrade pip || {
+    ./venv/bin/pip install --upgrade "pip==26.3" || {
       echo "Error: failed to upgrade pip." >&2
       exit 1
     }
-    ./venv/bin/pip install -r requirements.txt || {
+    # requirements.txt is hash-locked; --require-hashes makes pip refuse to install anything whose hash
+    # doesn't match, rather than relying on pip's own (version-dependent, silently-opt-out-if-any-one-
+    # requirement-lacks-a-hash) auto-detection of hash-checking mode.
+    ./venv/bin/pip install --require-hashes -r requirements.txt || {
       echo "Error: failed to install requirements." >&2
       exit 1
     }

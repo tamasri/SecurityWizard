@@ -193,3 +193,17 @@ def test_deadman_confirm_endpoint(client, monkeypatch):
     ok = client.post("/api/deadman/confirm", json={"token": "DM-ssh_permit_root_login"}, headers=CSRF)
     assert ok.status_code == 200 and ok.json() == {"ok": True} and calls == ["DM-ssh_permit_root_login"]
     assert client.get("/api/deadman").status_code == 200
+
+
+def test_deadman_endpoint_reports_deadlines_not_just_bare_tokens(client, monkeypatch):
+    """Regression (SW-27): GET /api/deadman returned bare tokens with no deadline, so a client that
+    reloads (or opens a second tab) had no server-truth it could use to rebuild the countdown and show a
+    persistent pending-change banner."""
+    monkeypatch.setattr(main.deadman, "pending", lambda bdir: ["DM-ssh_permit_root_login"])
+    monkeypatch.setattr(
+        main.deadman,
+        "get_state",
+        lambda bdir: {"DM-ssh_permit_root_login": {"armed": True, "deadline": 1234.5}, "DM-stale": {"deadline": 1.0}},
+    )
+    resp = client.get("/api/deadman")
+    assert resp.json() == {"pending": [{"token": "DM-ssh_permit_root_login", "deadline": 1234.5}]}

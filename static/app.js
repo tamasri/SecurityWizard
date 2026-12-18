@@ -390,7 +390,7 @@
       var body = $('fix-body');
       body.appendChild(section(t('fix.result'), el('pre', { class: 'code', text: (r.message || '') + (r.output && r.output.length ? '\n' + r.output.join('\n') : '') })));
       notice(r.ok ? t('fix.applied') : (r.message || t('err.generic')), r.ok ? 'ok' : 'error');
-      if (r.ok && r.deadman_token && r.deadline) { startDeadman(r.deadman_token, r.deadline); }
+      if (r.ok && r.deadman_token && r.deadline) { startDeadman(r.deadman_token, r.deadline); checkDeadmanBanner(); }
       loadBackups();
     }).catch(function (e) { fail(e); btn.disabled = false; });
   }
@@ -416,7 +416,33 @@
       stopDeadman();
       $('deadman-text').textContent = t('fix.kept');
       $('deadman-confirm').disabled = true;
+      checkDeadmanBanner();
     }).catch(fail);
+  }
+
+  // ---- pending-change banner (server-truth, survives a reload or a second tab) ----------------------------------
+  function stopDeadmanBanner() { if (state.deadmanBannerTimer) { clearInterval(state.deadmanBannerTimer); state.deadmanBannerTimer = null; } }
+  function checkDeadmanBanner() {
+    api('GET', '/api/deadman').then(function (r) {
+      var pending = (r && r.pending) || [];
+      var box = $('deadman-banner'), text = $('deadman-banner-text'), btn = $('deadman-banner-confirm');
+      stopDeadmanBanner();
+      if (!pending.length) { box.hidden = true; return; }
+      var entry = pending[0];
+      box.hidden = false;
+      btn.setAttribute('data-token', entry.token);
+      var tick = function () {
+        var left = entry.deadline - Date.now() / 1000;
+        if (left <= 0) { stopDeadmanBanner(); checkDeadmanBanner(); return; }
+        text.textContent = t('fix.deadman', { time: fmtTime(left) });
+      };
+      tick();
+      state.deadmanBannerTimer = setInterval(tick, 1000);
+    }).catch(function () { /* login required, or transient -- keep whatever the banner already shows */ });
+  }
+  function confirmDeadmanBanner() {
+    var token = $('deadman-banner-confirm').getAttribute('data-token');
+    api('POST', '/api/deadman/confirm', { token: token }).then(checkDeadmanBanner).catch(fail);
   }
 
   // ---- scan ------------------------------------------------------------------------------------------------------
@@ -567,6 +593,7 @@
     $('fix-confirm').addEventListener('change', function (e) { $('fix-apply').disabled = !e.target.checked || !!applyDisabledReason(); });
     $('fix-apply').addEventListener('click', doApply);
     $('deadman-confirm').addEventListener('click', confirmDeadman);
+    $('deadman-banner-confirm').addEventListener('click', confirmDeadmanBanner);
     $('diff-btn').addEventListener('click', runDiff);
     document.querySelectorAll('[data-export]').forEach(function (b) { b.addEventListener('click', function () { doExport(b.getAttribute('data-export')); }); });
     document.addEventListener('sw:authenticated', function () { bootData(); });
@@ -578,6 +605,7 @@
     loadStatus().then(function () { renderBackups(); });
     loadHistory();
     loadBackups();
+    checkDeadmanBanner();
     api('GET', '/api/scan/status').then(function (s) { if (!applyScanState(s)) { poll(); } }).catch(function () { /* login required */ });
   }
 

@@ -112,6 +112,8 @@ p { margin: 0 0 .5rem; }
   border: 1px solid var(--border); font-size: .92rem;
 }
 .mode-banner.warn { background: var(--warn-bg); color: var(--warn); }
+#deadman-banner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+#deadman-banner[hidden] { display: none; }
 
 /* layout */
 .layout {

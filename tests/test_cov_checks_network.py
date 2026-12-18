@@ -189,6 +189,52 @@ def test_net003_manual_command_follows_the_backend(monkeypatch, backend, expecte
     assert result["remediation_id"] == "ufw_baseline"
 
 
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        (None, []),
+        ("# no Port directive\n", [22]),
+        ("Port 2222\n", [2222]),
+        ("Port 22\nPort 2222\n", [22, 2222]),
+    ],
+)
+def test_detected_ssh_ports(monkeypatch, content, expected):
+    monkeypatch.setattr(checks_network, "read_text_or_none", lambda path: content)
+    assert checks_network._detected_ssh_ports() == expected
+
+
+def test_net003_nftables_command_uses_the_configured_ssh_port_not_a_hardcoded_22(monkeypatch):
+    """Regression (SW-29): the nftables/firewalld manual commands hardcoded port 22, which is wrong (and
+    lockout-risky) on a host where sshd was reconfigured to listen elsewhere."""
+    import firewall
+
+    monkeypatch.setattr(checks_network, "_detected_ssh_ports", lambda: [2222])
+    monkeypatch.setattr(firewall, "detect_firewall", lambda: SimpleNamespace(backend="nftables"))
+    monkeypatch.setattr(
+        firewall,
+        "evaluate_firewall",
+        lambda info: {"status": STATUS_PASS, "current_value": "policy DROP", "recommended": "keep", "details": ["d"]},
+    )
+    result = checks_network.check_net_003()
+    assert "tcp dport 2222 accept" in result["manual_command"]
+    assert "tcp dport 22 accept" not in result["manual_command"]
+
+
+def test_net003_falls_back_to_22_with_a_warning_when_sshd_config_is_unreadable(monkeypatch):
+    import firewall
+
+    monkeypatch.setattr(checks_network, "_detected_ssh_ports", lambda: [])
+    monkeypatch.setattr(firewall, "detect_firewall", lambda: SimpleNamespace(backend="firewalld"))
+    monkeypatch.setattr(
+        firewall,
+        "evaluate_firewall",
+        lambda info: {"status": STATUS_PASS, "current_value": "policy DROP", "recommended": "keep", "details": ["d"]},
+    )
+    result = checks_network.check_net_003()
+    assert "Could not read /etc/ssh/sshd_config" in result["manual_command"]
+    assert "add-port=22/tcp" in result["manual_command"]
+
+
 # ---- NET-004 --------------------------------------------------------------------------------------------------------
 
 

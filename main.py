@@ -404,8 +404,21 @@ DEADMAN_TOKEN_RE = re.compile(r"^DM-[a-z][a-z0-9_]{2,63}$")
 
 @app.get("/api/deadman")
 async def get_deadman():
-    """Tokens of risky changes that will be reverted automatically unless confirmed."""
-    return {"pending": deadman.pending(remediator._bdir())}
+    """Risky changes that will be reverted automatically unless confirmed, with each one's deadline.
+
+    Regression (SW-27): this previously returned bare tokens with no deadline, and the frontend never
+    called it anyway -- a page reload, or opening the dashboard in a second tab, showed no sign that a
+    change was pending reversion, since the countdown lived only in the JS of the tab that applied it.
+    """
+    pending_tokens = set(deadman.pending(remediator._bdir()))
+    state = deadman.get_state(remediator._bdir())
+    return {
+        "pending": [
+            {"token": token, "deadline": info.get("deadline")}
+            for token, info in state.items()
+            if token in pending_tokens
+        ]
+    }
 
 
 @app.post("/api/deadman/confirm")

@@ -16,6 +16,7 @@ from common import (
     STATUS_PASS,
     STATUS_SKIPPED,
     make_check,
+    read_text_or_none,
     run_cmd,
     skipped_check,
 )
@@ -24,6 +25,21 @@ from config import get_config
 logger = logging.getLogger("securitywizard")
 
 _PROCESS_RE = re.compile(r'users:\(\("([^"]+)",pid=(\d+)')
+_SSHD_PORT_RE = re.compile(r"^\s*Port\s+(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _detected_ssh_ports() -> list:
+    """Port(s) sshd actually listens on, from /etc/ssh/sshd_config -- never assume 22.
+
+    Regression (SW-29): a manual firewall command that hardcodes port 22 is wrong, and lock-out-risky,
+    on any host where sshd was reconfigured to listen elsewhere. sshd defaults to 22 only when no `Port`
+    directive is present at all, and honours every `Port` line present (it can listen on several).
+    """
+    content = read_text_or_none("/etc/ssh/sshd_config")
+    if content is None:
+        return []
+    ports = [int(m.group(1)) for m in _SSHD_PORT_RE.finditer(content)]
+    return ports or [22]
 
 
 def parse_ss_line(line: str):
@@ -298,15 +314,36 @@ def check_net_003():
     recommended = eval_result["recommended"]
     details = eval_result["details"]
 
-    # Determine manual command based on backend
+    # Determine manual command based on backend. nftables and firewalld need the SSH port spelled out
+    # explicitly (unlike ufw/iptables below, which just set the default policy and leave existing allow
+    # rules alone) -- detect it rather than assuming 22, since assuming wrong here locks the host out.
+    ssh_ports = _detected_ssh_ports()
+    if not ssh_ports:
+        port_comment = (
+            "# Could not read /etc/ssh/sshd_config to confirm the SSH port -- verify it before running this\n"
+        )
+        ssh_ports = [22]
+    elif ssh_ports != [22]:
+        port_comment = "# Detected from /etc/ssh/sshd_config: " + ", ".join(str(p) for p in ssh_ports) + "\n"
+    else:
+        port_comment = ""
+
     if info.backend == "ufw":
         manual_cmd = "ufw default deny incoming && ufw default allow outgoing && ufw enable"
     elif info.backend.startswith("iptables"):
         manual_cmd = "iptables -P INPUT DROP && iptables -A INPUT -j REJECT --reject-with icmp-host-prohibited"
     elif info.backend == "nftables":
-        manual_cmd = "nft add rule inet filter input ct state established,related accept && nft add rule inet filter input tcp dport 22 accept"
+        manual_cmd = (
+            port_comment
+            + "nft add rule inet filter input ct state established,related accept && "
+            + " && ".join("nft add rule inet filter input tcp dport %d accept" % p for p in ssh_ports)
+        )
     elif info.backend == "firewalld":
-        manual_cmd = "firewall-cmd --set-default-zone=drop && firewall-cmd --add-port=22/tcp --permanent"
+        manual_cmd = (
+            port_comment
+            + "firewall-cmd --set-default-zone=drop && "
+            + " && ".join("firewall-cmd --add-port=%d/tcp --permanent" % p for p in ssh_ports)
+        )
     else:
         manual_cmd = "apt install ufw && ufw default deny incoming && ufw default allow outgoing && ufw enable"
 

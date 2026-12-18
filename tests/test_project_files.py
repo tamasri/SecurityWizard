@@ -67,12 +67,33 @@ def test_lock_files_cover_the_direct_requirements():
                 assert "==" in line, "%s must pin every direct requirement exactly: %s" % (name, line)
 
 
-def test_ci_workflow_is_manual_only():
+def test_ci_workflow_runs_on_push_and_pr_and_every_job_can_fail_the_build():
+    """Regression (SW-28): CI previously ran only when started by hand (workflow_dispatch only), and the
+    types job set continue-on-error: true -- so a mypy failure never actually blocked anything. CI must
+    run automatically on every push/PR against main, and no job may be allowed to fail silently."""
     yaml = pytest.importorskip("yaml")
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads a bare `on` as the boolean True
-    assert list(triggers) == ["workflow_dispatch"]
-    assert {"lint", "types", "test", "security"} <= set(workflow["jobs"])
+    assert set(triggers) >= {"push", "pull_request"}
+    assert triggers["push"]["branches"] == ["main"]
+    jobs = workflow["jobs"]
+    assert {"lint", "types", "test", "security"} <= set(jobs)
+    for job in jobs.values():
+        assert job.get("continue-on-error") is not True
+
+
+def test_ci_actions_are_pinned_to_a_commit_hash_not_a_mutable_tag():
+    """Regression (SW-28): actions/checkout@v4 and actions/setup-python@v5 are mutable tags a compromised
+    upstream could repoint; every `uses:` must pin the actual commit (the trailing comment is for humans
+    only, it has no effect on what runs)."""
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    for job in workflow["jobs"].values():
+        for step in job["steps"]:
+            uses = step.get("uses")
+            if uses:
+                ref = uses.split("@", 1)[1]
+                assert re.match(r"^[0-9a-f]{40}$", ref), uses
 
 
 def test_other_config_files_are_valid_yaml():
