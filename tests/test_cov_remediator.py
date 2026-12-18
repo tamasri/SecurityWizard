@@ -386,6 +386,40 @@ def test_apply_rolls_back_when_validation_fails(env, monkeypatch):
     assert ["must-not-run"] not in runner.calls
 
 
+def test_apply_rolls_back_when_a_command_fails(env, monkeypatch):
+    """Regression: a failing command used to still set ok=True/"applied"."""
+    target = env / "app.conf"
+    target.write_text("old\n", encoding="utf-8")
+    plan = {
+        "file_changes": [{"path": str(target), "new_content": "new\n"}],
+        "commands": [["reload", "app"]],
+    }
+    _register(monkeypatch, "fix_cmd_fail", plan)
+    runner = Runner({"reload": (1, "", "boom")})
+    result = remediator.apply("fix_cmd_fail", confirm=True, runner=runner)
+    assert result["ok"] is False
+    assert result["message"] == "command failed, rolled back: reload app"
+    assert target.read_text(encoding="utf-8") == "old\n"
+
+
+def test_apply_reports_recovery_required_when_rollback_also_fails(env, monkeypatch):
+    """Regression: rollback's own inverse-command failure used to be silently ignored (rollback reported ok=True)."""
+    target = env / "app.conf"
+    target.write_text("old\n", encoding="utf-8")
+    plan = {
+        "file_changes": [{"path": str(target), "new_content": "new\n"}],
+        "commands": [["reload", "app"]],
+        "inverse_commands": [["undo", "it"]],
+    }
+    _register(monkeypatch, "fix_cmd_fail2", plan)
+    monkeypatch.setattr(remediator, "_run_cmd", lambda cmd, timeout=120.0: (1, "", "cannot undo"))
+    runner = Runner({"reload": (1, "", "boom")})
+    result = remediator.apply("fix_cmd_fail2", confirm=True, runner=runner)
+    assert result["ok"] is False
+    assert "recovery required" in result["message"]
+    assert "reload app" in result["message"]
+
+
 def test_apply_arms_the_dead_man_switch_for_risky_changes(env, monkeypatch):
     armed = []
     monkeypatch.setattr(
@@ -487,6 +521,24 @@ def test_apply_then_rollback_restores_everything(env, monkeypatch):
     assert result["ok"] is True and result["message"] == "rolled back"
     assert existing.read_text(encoding="utf-8") == "original\n" and not created.exists()
     assert set(result["restored"]) == {str(existing), str(created)} and inverse == [["undo", "it"]]
+
+
+def test_rollback_reports_recovery_required_when_an_inverse_command_fails(env, monkeypatch):
+    """Regression: rollback() reported ok=True/"rolled back" even when its own inverse command failed."""
+    existing = env / "existing.conf"
+    existing.write_text("original\n", encoding="utf-8")
+    plan = {
+        "file_changes": [{"path": str(existing), "new_content": "changed\n"}],
+        "inverse_commands": [["undo", "it"]],
+    }
+    _register(monkeypatch, "fix_roundtrip2", plan)
+    applied = remediator.apply("fix_roundtrip2", confirm=True, runner=Runner())
+    monkeypatch.setattr(remediator, "_run_cmd", lambda cmd, timeout=120.0: (1, "", "cannot undo"))
+    result = remediator.rollback(applied["snapshot_id"])
+    assert result["ok"] is False
+    assert "recovery required" in result["message"] and "undo it" in result["message"]
+    # the file content was still restored even though the inverse command itself failed
+    assert existing.read_text(encoding="utf-8") == "original\n"
 
 
 def test_rollback_restores_ownership_as_root(env, monkeypatch):

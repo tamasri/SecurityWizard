@@ -343,6 +343,18 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
                     out["output"].append(so)
                 if se:
                     out["output"].append(se)
+                if rc != 0:
+                    rb = rollback(out["snapshot_id"], force=True)
+                    if rb.get("ok"):
+                        out["message"] = "command failed, rolled back: " + shlex.join(cmd)
+                    else:
+                        out["message"] = (
+                            "command failed and rollback also failed, recovery required: "
+                            + shlex.join(cmd)
+                            + "; "
+                            + rb.get("message", "")
+                        )
+                    return out
             out["ok"] = True
             out["message"] = "applied"
             if info.get("risky_remote") or plan.get("risky_remote"):
@@ -445,7 +457,16 @@ def rollback(snapshot_id, force=False):
                     os.unlink(p)
             out["restored"].append(p)
         for cmd in m.get("inverse_commands", []):
-            _run_cmd(cmd)
+            rc, so, se = _run_cmd(cmd)
+            if rc != 0:
+                out["message"] = (
+                    "files restored, but an inverse command failed, recovery required: "
+                    + shlex.join(cmd)
+                    + " rc="
+                    + str(rc)
+                    + (" " + se if se else "")
+                )
+                return out
         out["ok"] = True
         out["message"] = "rolled back"
     except Exception as e:
