@@ -161,6 +161,64 @@ class TestPlanDeterminism:
             assert plan1["blockers"] == plan2["blockers"]
 
 
+class TestDockerUserIsolationContent:
+    """Regression (SW-05): inserting/replacing the managed DOCKER-USER chain used to wrap it in its own
+    "*filter ... COMMIT", nesting a second table inside the file's existing one and corrupting it."""
+
+    SAMPLE_AFTER_RULES = (
+        "*filter\n"
+        ":ufw-user-forward - [0:0]\n"
+        "-A ufw-user-forward -j RETURN\n"
+        "COMMIT\n"
+        "*nat\n"
+        ":POSTROUTING ACCEPT [0:0]\n"
+        "COMMIT\n"
+    )
+
+    def _build(self, after_rules):
+        with (
+            patch.object(actions_network, "_docker_installed", return_value=True),
+            patch.object(actions_network, "_ufw_installed", return_value=True),
+            patch.object(actions_network, "_detect_ssh_ports", return_value=[22]),
+            patch.object(actions_network, "_current_after_rules", return_value=after_rules),
+            patch("os.path.exists", return_value=True),
+        ):
+            return actions_network._build_docker_user_isolation()
+
+    def test_first_insertion_does_not_nest_a_second_table(self):
+        new_content = self._build(self.SAMPLE_AFTER_RULES)["file_changes"][0]["new_content"]
+        assert new_content.count("*filter") == 1
+        assert new_content.count("COMMIT") == 2  # the *filter table's own, and the untouched *nat table's
+        assert actions_network._BEGIN_MARKER in new_content and actions_network._END_MARKER in new_content
+        filter_idx = new_content.index("*filter")
+        begin_idx = new_content.index(actions_network._BEGIN_MARKER)
+        first_commit_idx = new_content.index("COMMIT")
+        assert filter_idx < begin_idx < first_commit_idx
+        # the untouched *nat table survives exactly as it was
+        assert "*nat\n:POSTROUTING ACCEPT [0:0]\nCOMMIT" in new_content
+
+    def test_reapplying_updates_the_existing_block_without_duplicating_it(self):
+        first_content = self._build(self.SAMPLE_AFTER_RULES)["file_changes"][0]["new_content"]
+        second_content = self._build(first_content)["file_changes"][0]["new_content"]
+        assert second_content == first_content
+        assert second_content.count("*filter") == 1
+        assert second_content.count(actions_network._BEGIN_MARKER) == 1
+
+    def test_a_brand_new_file_still_gets_a_self_contained_table(self):
+        with (
+            patch.object(actions_network, "_docker_installed", return_value=True),
+            patch.object(actions_network, "_ufw_installed", return_value=True),
+            patch.object(actions_network, "_detect_ssh_ports", return_value=[22]),
+            patch.object(actions_network, "_current_after_rules", return_value=""),
+            patch("os.path.exists", return_value=False),
+        ):
+            plan = actions_network._build_docker_user_isolation()
+        new_content = plan["file_changes"][0]["new_content"]
+        assert new_content.startswith("*filter\n")
+        assert new_content.rstrip("\n").endswith("COMMIT")
+        assert new_content.count("*filter") == 1 and new_content.count("COMMIT") == 1
+
+
 class TestUfwBaselineNeverLooksAlreadyApplied:
     def test_state_files_are_snapshot_paths_not_file_changes(self):
         """Regression (SW-04): the UFW state files must be backed up via snapshot_paths, never file_changes --

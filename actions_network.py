@@ -152,8 +152,12 @@ def _ufw_precondition() -> list[str]:
 _BEGIN_MARKER = "# BEGIN SECURITYWIZARD DOCKER-USER"
 _END_MARKER = "# END SECURITYWIZARD DOCKER-USER"
 
-_DOCKER_USER_CHAIN = """\
-*filter
+# The managed chain's rules on their own, with no "*filter"/"COMMIT" table wrapper: used whenever the chain is
+# inserted into, or replaced inside, an EXISTING *filter table in after.rules. Wrapping it in another
+# "*filter ... COMMIT" there would nest a second table inside the first and corrupt the file -- both the
+# "replace an existing managed block" and the "insert before the existing COMMIT" cases used to do exactly
+# that (see the regression tests for _build_docker_user_isolation).
+_DOCKER_USER_RULES = """\
 # BEGIN SECURITYWIZARD DOCKER-USER
 :DOCKER-USER - [0 0]
 -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
@@ -162,9 +166,11 @@ _DOCKER_USER_CHAIN = """\
 -A DOCKER-USER -s 192.168.0.0/16 -j RETURN
 -A DOCKER-USER -j ufw-user-forward
 -A DOCKER-USER -m conntrack --ctstate NEW -j DROP
-# END SECURITYWIZARD DOCKER-USER
-COMMIT
-"""
+# END SECURITYWIZARD DOCKER-USER"""
+
+# A self-contained table: used only when after.rules does not exist yet, or has no *filter table at all, so
+# there is nothing existing to insert the rules into.
+_DOCKER_USER_CHAIN = "*filter\n" + _DOCKER_USER_RULES + "\nCOMMIT\n"
 
 
 def _build_docker_user_isolation() -> dict:
@@ -211,15 +217,16 @@ def _build_docker_user_isolation() -> dict:
         # UFW is installed but after.rules is missing – create it with the chain.
         new_content = _DOCKER_USER_CHAIN
     else:
-        # If the managed block already exists, replace it.
+        # If the managed block already exists, replace it in place -- the surrounding *filter/COMMIT table is
+        # already there, so only the rules fragment is substituted, never the full wrapped chain.
         if _BEGIN_MARKER in current and _END_MARKER in current:
             pattern = re.compile(
                 re.escape(_BEGIN_MARKER) + r".*?" + re.escape(_END_MARKER),
                 re.DOTALL,
             )
-            new_content = pattern.sub(_DOCKER_USER_CHAIN.strip(), current)
+            new_content = pattern.sub(lambda _match: _DOCKER_USER_RULES, current)
         else:
-            # Insert before the COMMIT line in the *filter section.
+            # Insert the rules fragment before the COMMIT line of the existing *filter section.
             lines = current.splitlines()
             insert_at = None
             in_filter = False
@@ -231,12 +238,12 @@ def _build_docker_user_isolation() -> dict:
                     insert_at = i
                     break
             if insert_at is None:
-                # No COMMIT found – append at the end.
+                # No *filter/COMMIT table found at all -- append a new, self-contained one.
                 new_content = current.rstrip("\n") + "\n" + _DOCKER_USER_CHAIN.strip() + "\n"
             else:
                 before = lines[:insert_at]
                 after = lines[insert_at:]
-                new_content = "\n".join(before) + "\n" + _DOCKER_USER_CHAIN.strip() + "\n" + "\n".join(after) + "\n"
+                new_content = "\n".join(before) + "\n" + _DOCKER_USER_RULES + "\n" + "\n".join(after) + "\n"
 
     file_changes.append({"path": path, "new_content": new_content})
 
