@@ -34,14 +34,16 @@ def analyze_container(inspect_dict: dict, allowlist_fn=None) -> list[dict]:
     """
     Analyze a single container inspect dict and return a list of finding dicts.
     Each finding has: id, title, status, detail, allowed (bool), reason (str).
-    allowlist_fn: optional callable that takes (check_id, container_name) and returns a truthy allow entry or None.
+    allowlist_fn: optional callable that takes (check_id, container_name, image=None) and returns a
+    truthy allow entry or None. ``image`` lets DOC-003 match a platform's own transient helper
+    containers (randomly-named each run) by image instead of by name.
     """
     if allowlist_fn is None:
         cfg = get_config()
 
-        def allowlist_fn(check_id, name):
+        def allowlist_fn(check_id, name, image=None):
             if check_id == "DOC-003":
-                return cfg.allowed_docker_sock(name)
+                return cfg.allowed_docker_sock(name, image or "")
             elif check_id == "DOC-002":
                 return cfg.allowed_docker_privileged(name)
             return None
@@ -54,7 +56,7 @@ def analyze_container(inspect_dict: dict, allowlist_fn=None) -> list[dict]:
     # DOC-003: docker.sock mounts
     sock_mount = any(m.get("Source") == "/var/run/docker.sock" for m in inspect_dict.get("Mounts", []))
     if sock_mount:
-        allowed = allowlist_fn("DOC-003", name)
+        allowed = allowlist_fn("DOC-003", name, config_cfg.get("Image"))
         findings.append(
             {
                 "id": "DOC-003",

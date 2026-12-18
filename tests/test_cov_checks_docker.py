@@ -98,7 +98,7 @@ def test_no_new_privileges_silences_the_root_finding():
 
 def test_allowlist_function_marks_findings_as_accepted():
     risky = container("coolify", Privileged=True, Mounts=[{"Type": "bind", "Source": "/var/run/docker.sock"}])
-    findings = checks_docker.analyze_container(risky, allowlist_fn=lambda check_id, name: {"reason": "ok"})
+    findings = checks_docker.analyze_container(risky, allowlist_fn=lambda check_id, name, image=None: {"reason": "ok"})
     assert findings and all(
         f["allowed"] and f["status"] == STATUS_INFO for f in findings if f["id"] in ("DOC-002", "DOC-003")
     )
@@ -120,6 +120,27 @@ def test_default_allowlist_comes_from_the_configuration(tmp_path, monkeypatch):
     other = container("stranger", Privileged=True, Mounts=[{"Type": "bind", "Source": "/var/run/docker.sock"}])
     assert all(f["allowed"] for f in checks_docker.analyze_container(risky))
     assert not any(f["allowed"] for f in checks_docker.analyze_container(other))
+
+
+def test_docker_sock_allowlist_matches_a_randomly_named_helper_by_image(tmp_path, monkeypatch):
+    """Regression: Coolify (and similar platforms) spin up a transient build-helper container with a
+    freshly randomized name on every run -- a name-only allowlist entry can never cover it, so the
+    allowlist must also be able to match by image."""
+    import config
+
+    cfg = tmp_path / "securitywizard.toml"
+    cfg.write_text(
+        '[allow]\ndocker_sock_containers = [{image = "coollabsio/coolify-helper", reason = "Coolify build helper"}]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SECURITYWIZARD_CONFIG", str(cfg))
+    config.reset_config()
+    helper = container("dmf84oulzn9mxdppw8pze2ux", Mounts=[{"Type": "bind", "Source": "/var/run/docker.sock"}])
+    helper["Config"]["Image"] = "coollabsio/coolify-helper:1.0.19"
+    stranger = container("stranger", Mounts=[{"Type": "bind", "Source": "/var/run/docker.sock"}])
+    stranger["Config"]["Image"] = "some/other-image:latest"
+    assert all(f["allowed"] for f in checks_docker.analyze_container(helper) if f["id"] == "DOC-003")
+    assert not any(f["allowed"] for f in checks_docker.analyze_container(stranger) if f["id"] == "DOC-003")
 
 
 # ---- docker CLI helpers ------------------------------------------------------------------------------------------------

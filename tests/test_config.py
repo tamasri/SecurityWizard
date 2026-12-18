@@ -231,6 +231,38 @@ docker_sock_containers = [
     assert config.allowed_docker_sock("other") is None
 
 
+def test_allowed_docker_sock_matches_by_image_ignoring_the_tag(tmp_path):
+    """A platform's own transient helper containers (e.g. Coolify's build helper) get a fresh random
+    name every run; the image is the only identifier stable enough to allowlist against, and it must
+    still match across an image upgrade that only bumps the tag."""
+    toml_content = """
+[allow]
+docker_sock_containers = [
+    {image = "coollabsio/coolify-helper", reason = "Coolify build helper"},
+]
+"""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(toml_content)
+    config = load_config(str(config_file))
+    assert config.allowed_docker_sock("random-name-123", "coollabsio/coolify-helper:1.0.19") is not None
+    assert config.allowed_docker_sock("random-name-456", "coollabsio/coolify-helper:2.0.0") is not None
+    assert config.allowed_docker_sock("random-name-789", "some/other-image:latest") is None
+    assert config.allowed_docker_sock("random-name-000") is None
+
+
+def test_docker_sock_entry_requires_name_or_image(tmp_path):
+    toml_content = """
+[allow]
+docker_sock_containers = [
+    {reason = "nothing to match on"},
+]
+"""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(toml_content)
+    with pytest.raises(ConfigError, match="must set name and/or image"):
+        load_config(str(config_file))
+
+
 def test_allowed_public_port(tmp_path):
     toml_content = """
 [allow]

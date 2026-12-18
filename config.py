@@ -17,6 +17,18 @@ class ConfigError(Exception):
     """Raised when the configuration file is malformed or has wrong types."""
 
 
+def _image_repo(image: str) -> str:
+    """The repository part of a Docker image reference, with any trailing ``:tag`` stripped.
+
+    A bare ``rpartition(":")`` would also cut a registry's port number (``host:5000/name``); that
+    colon is followed by a ``/``, a real tag's never is, which is how the two are told apart here.
+    """
+    repo, sep, tag = image.rpartition(":")
+    if sep and "/" not in tag:
+        return repo
+    return image
+
+
 @dataclass
 class ListenerAllow:
     port: int
@@ -26,7 +38,8 @@ class ListenerAllow:
 
 @dataclass
 class DockerSockAllow:
-    name: str
+    name: Optional[str] = None
+    image: Optional[str] = None
     reason: str = ""
 
 
@@ -118,9 +131,18 @@ class Config:
             return entry
         return None
 
-    def allowed_docker_sock(self, name: str) -> Optional[DockerSockAllow]:
+    def allowed_docker_sock(self, name: str, image: str = "") -> Optional[DockerSockAllow]:
+        """Match by exact container name, or by image when the entry specifies one.
+
+        A name-only allowlist cannot cover a platform's own transient helper containers (Coolify's
+        build helper, for one) whose name is randomly generated per run -- their image is the only
+        stable identifier. ``entry.image`` matches ignoring the image's tag, so an entry doesn't need
+        updating every time the image is upgraded.
+        """
         for entry in self.docker_sock_containers:
-            if entry.name == name:
+            if entry.name is not None and entry.name == name:
+                return entry
+            if entry.image is not None and image and _image_repo(image) == _image_repo(entry.image):
                 return entry
         return None
 
@@ -212,12 +234,17 @@ def _validate_docker_sock(entry: Any, index: int) -> DockerSockAllow:
     if not isinstance(entry, dict):
         raise ConfigError(f"allow.docker_sock_containers[{index}] must be a table")
     name = entry.get("name")
-    if not isinstance(name, str):
+    if name is not None and not isinstance(name, str):
         raise ConfigError(f"allow.docker_sock_containers[{index}].name must be a string")
+    image = entry.get("image")
+    if image is not None and not isinstance(image, str):
+        raise ConfigError(f"allow.docker_sock_containers[{index}].image must be a string")
+    if name is None and image is None:
+        raise ConfigError(f"allow.docker_sock_containers[{index}] must set name and/or image")
     reason = entry.get("reason", "")
     if not isinstance(reason, str):
         raise ConfigError(f"allow.docker_sock_containers[{index}].reason must be a string")
-    return DockerSockAllow(name=name, reason=reason)
+    return DockerSockAllow(name=name, image=image, reason=reason)
 
 
 def _validate_docker_public_port(entry: Any, index: int) -> DockerPublicPortAllow:
@@ -466,9 +493,11 @@ listeners = [
     {port = 443, process = "traefik", reason = "HTTPS entrypoint"},
 ]
 
-# Containers allowed to mount /var/run/docker.sock
+# Containers allowed to mount /var/run/docker.sock. Match by name, or by image (ignoring its tag) for
+# a platform's own transient helper containers that get a fresh random name every run.
 docker_sock_containers = [
     {name = "coolify", reason = "Orchestrates containers"},
+    {image = "coollabsio/coolify-helper", reason = "Coolify's build helper; randomly named each run"},
 ]
 
 # Published Docker ports intended to be publicly reachable
