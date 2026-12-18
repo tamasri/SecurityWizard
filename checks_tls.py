@@ -70,8 +70,10 @@ def _probe_insecure(host: str, port: int, timeout: float = 5.0, connect: Optiona
 def probe_weak_version(
     host: str, port: int, label: str, timeout: float = 5.0, connect: Optional[ConnectFn] = None
 ) -> Optional[bool]:
-    """True if the server completed a handshake pinned to exactly this (weak) version, False if it refused,
-    None if this machine's OpenSSL build cannot even attempt the version (so nothing is proven either way)."""
+    """True if the server completed a handshake pinned to exactly this (weak) version, False if the TLS
+    layer explicitly rejected it (real evidence of refusal), None if nothing was proven either way: this
+    machine's OpenSSL build cannot even attempt the version, or the probe never reached the TLS layer at
+    all (connection timeout, refused, unreachable host)."""
     # Deliberate: this probe exists to isolate ONE variable (does the server still accept this legacy
     # protocol version at all), so a hostname/chain mismatch on the same certificate must not be allowed to
     # produce a false "refused" result for a reason that has nothing to do with the protocol version.
@@ -86,8 +88,15 @@ def probe_weak_version(
         return None
     try:
         _cert, _cipher, negotiated = (connect or _connect)(host, port, ctx, timeout)
-    except (ssl.SSLError, OSError, socket.timeout):
+    except ssl.SSLError:
+        # The TLS layer itself rejected the handshake (e.g. a protocol-version alert): actual evidence
+        # that the server refused this version, not merely that the probe could not be completed.
         return False
+    except OSError:
+        # Transport-level failure (timeout, connection refused, host unreachable) proves nothing about
+        # whether the server would refuse this specific protocol version -- only that the probe could
+        # not run at all. Must not be reported as a refusal.
+        return None
     return negotiated == label
 
 

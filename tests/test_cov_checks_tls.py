@@ -168,11 +168,35 @@ def test_weak_protocols_partially_inconclusive_still_reports(monkeypatch):
     assert "Refused: TLSv1" in result["current_value"] and "could not test: TLSv1.1" in result["current_value"]
 
 
+def test_weak_protocols_connection_timeout_is_not_reported_as_refused(monkeypatch):
+    """Regression (SW-15/R12): check_weak_protocols given a connection timeout for both legacy versions
+    must report it as unable to verify, never as PASS claiming they were refused."""
+    monkeypatch.setattr(checks_tls.ssl, "SSLContext", _PermissiveContext)
+
+    def connect(host, port, ctx, timeout):
+        raise socket.timeout("timed out")
+
+    result = checks_tls.check_weak_protocols("example.com", 443, "HTTPS", connect=connect)
+    assert result["status"] != STATUS_PASS
+    assert result["status"] == STATUS_SKIPPED
+
+
 def test_probe_weak_version_direct(monkeypatch):
     monkeypatch.setattr(checks_tls.ssl, "SSLContext", _PermissiveContext)
     assert checks_tls.probe_weak_version("h", 443, "TLSv1", connect=lambda *a: (None, None, "TLSv1")) is True
     assert (
-        checks_tls.probe_weak_version("h", 443, "TLSv1", connect=lambda *a: (_ for _ in ()).throw(OSError())) is False
+        checks_tls.probe_weak_version(
+            "h", 443, "TLSv1", connect=lambda *a: (_ for _ in ()).throw(ssl.SSLError("protocol version"))
+        )
+        is False
+    )
+    # Regression (SW-15/R12): a transport failure (timeout, connection refused, unreachable host) is not
+    # evidence the server refused the protocol version -- it just means the probe never ran. Must be
+    # inconclusive (None), never read as a refusal.
+    assert checks_tls.probe_weak_version("h", 443, "TLSv1", connect=lambda *a: (_ for _ in ()).throw(OSError())) is None
+    assert (
+        checks_tls.probe_weak_version("h", 443, "TLSv1", connect=lambda *a: (_ for _ in ()).throw(socket.timeout()))
+        is None
     )
     monkeypatch.setattr(checks_tls.ssl, "SSLContext", _AllVersionsUnsupportedContext)
     assert checks_tls.probe_weak_version("h", 443, "TLSv1") is None
