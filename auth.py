@@ -171,18 +171,30 @@ def _generate_default_credentials() -> Tuple[str, str]:
     return username, password
 
 
+class CredentialStoreCorrupted(Exception):
+    """The credential store file exists but could not be read, or does not contain a valid record.
+
+    Deliberately distinct from "the file does not exist yet" (a legitimate first-startup state): treating
+    a corrupted store the same way would silently generate a brand new identity and overwrite the real one,
+    with no error and no trace of why access was lost.
+    """
+
+
 def _read_store() -> Optional[dict]:
+    """The stored credential record, or None if no store exists yet. Raises CredentialStoreCorrupted if a
+    store file exists but is unreadable or invalid -- callers must fail closed on that, never fall back to
+    treating it as "no store yet"."""
     path = os.path.join(get_data_dir(), CREDENTIALS_FILE)
     try:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
-        if isinstance(data, dict) and data.get("username") and data.get("password_hash"):
-            return data
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
-        logger.error("Cannot read credential store %s: %s", path, exc)
-    return None
+        raise CredentialStoreCorrupted(f"cannot read {path}: {exc}") from exc
+    if isinstance(data, dict) and data.get("username") and data.get("password_hash"):
+        return data
+    raise CredentialStoreCorrupted(f"{path} does not contain a valid username/password_hash record")
 
 
 def _save_store(username: str, password_hash: str, is_default: bool) -> None:
@@ -245,13 +257,21 @@ def _load_credentials() -> None:
         return
 
     _auth_mode, _env_managed = "credentials", False
-    store = _read_store()
+    try:
+        store = _read_store()
+    except CredentialStoreCorrupted as exc:
+        logger.error("Credential store is corrupted; refusing to generate a new identity: %s", exc)
+        _auth_mode, _password_hash, _env_managed = "error", None, True
+        return
     if store is None:
         username, password = _generate_default_credentials()
         _save_store(username, hash_password(password), True)
         _announce_initial_credentials(username, password)
-        store = _read_store()
-        if store is None:  # data dir not writable: keep working in memory for this run
+        try:
+            store = _read_store()
+        except CredentialStoreCorrupted:
+            store = None
+        if store is None:  # data dir not writable (or the readback was unexpectedly bad): work in memory
             store = {"username": username, "password_hash": hash_password(password), "is_default": True}
     _username = store["username"]
     _password_hash = store["password_hash"]

@@ -153,6 +153,30 @@ def test_revoke_session_token_ignores_malformed_input(loopback_env, auth_enabled
     auth.revoke_session_token("no-dot-here")  # must not raise
 
 
+def test_read_store_raises_on_a_corrupted_file_rather_than_looking_missing(monkeypatch, tmp_path):
+    """Regression (SW-11): _read_store() must let callers tell "no store yet" (None) apart from "a store
+    exists but is corrupted" -- collapsing both to None is what let _load_credentials() silently generate
+    a brand new identity over a real one it merely failed to parse."""
+    monkeypatch.setenv("SECURITYWIZARD_DATA_DIR", str(tmp_path))
+    assert auth._read_store() is None  # genuinely missing: not an error
+    (tmp_path / auth.CREDENTIALS_FILE).write_text("not json at all", encoding="utf-8")
+    with pytest.raises(auth.CredentialStoreCorrupted):
+        auth._read_store()
+    (tmp_path / auth.CREDENTIALS_FILE).write_text('{"username": "admin"}', encoding="utf-8")
+    with pytest.raises(auth.CredentialStoreCorrupted):
+        auth._read_store()  # valid JSON, but missing password_hash
+
+
+def test_load_credentials_fails_closed_on_a_corrupted_store(loopback_env, auth_enabled_env, monkeypatch, tmp_path):
+    monkeypatch.setenv("SECURITYWIZARD_DATA_DIR", str(tmp_path))
+    (tmp_path / auth.CREDENTIALS_FILE).write_text("not json at all", encoding="utf-8")
+    auth.init("127.0.0.1")
+    assert auth.get_auth_mode() == "error"
+    assert auth.get_password_hash() is None
+    # the corrupted file must be left exactly as it was -- no silent reset to a new identity
+    assert (tmp_path / auth.CREDENTIALS_FILE).read_text(encoding="utf-8") == "not json at all"
+
+
 def test_app_auth_disabled(loopback_env):
     auth.init("127.0.0.1")
     app = FastAPI()

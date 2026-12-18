@@ -72,6 +72,45 @@ def test_data_directory_is_private_under_a_permissive_umask(tmp_path, monkeypatc
     assert ((tmp_path / "data").stat().st_mode & 0o777) == 0o700
 
 
+def test_corrupted_credential_store_fails_closed_without_resetting_identity(monkeypatch, tmp_path):
+    """Regression (SW-11): a store that exists but fails to parse/validate was treated exactly like "no
+    store yet" -- silently generating a brand new identity and overwriting the real one, with no error at
+    all. It must fail closed instead: refuse every login and leave the corrupted file untouched."""
+    monkeypatch.setenv("SECURITYWIZARD_AUTH", "1")
+    for name in ("SECURITYWIZARD_PASSWORD_HASH", "SECURITYWIZARD_PASSWORD_FILE", "SECURITYWIZARD_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    store_path = data_dir / auth.CREDENTIALS_FILE
+    store_path.write_text("{not valid json", encoding="utf-8")
+    auth.reset_for_tests()
+    for bucket in security._rate_limits.values():
+        bucket.clear()
+    with TestClient(main.app, base_url="http://127.0.0.1:8443") as client:
+        assert auth.get_auth_mode() == "error"
+        resp = _login(client, "whoever", "whatever")
+        assert resp.status_code == 400
+    auth.reset_for_tests()
+    assert store_path.read_text(encoding="utf-8") == "{not valid json"
+
+
+def test_a_store_missing_a_required_field_also_fails_closed(monkeypatch, tmp_path):
+    """Same as above, for a store that parses as JSON but isn't a valid credential record."""
+    monkeypatch.setenv("SECURITYWIZARD_AUTH", "1")
+    for name in ("SECURITYWIZARD_PASSWORD_HASH", "SECURITYWIZARD_PASSWORD_FILE", "SECURITYWIZARD_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    store_path = data_dir / auth.CREDENTIALS_FILE
+    store_path.write_text(json.dumps({"username": "admin"}), encoding="utf-8")  # no password_hash
+    auth.reset_for_tests()
+    for bucket in security._rate_limits.values():
+        bucket.clear()
+    with TestClient(main.app, base_url="http://127.0.0.1:8443"):
+        assert auth.get_auth_mode() == "error"
+    auth.reset_for_tests()
+
+
 def test_credentials_are_not_regenerated_on_restart(locked, tmp_path):
     first = _initial(tmp_path)
     auth.reset_for_tests()
