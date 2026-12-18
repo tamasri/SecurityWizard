@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 from fastapi import HTTPException, Request
 
@@ -91,6 +91,13 @@ _session_epoch: int = 0
 _generated_token: Optional[str] = None
 _env_managed: bool = False
 _initialized: bool = False
+# Tokens are stateless and signed, so logout alone (just deleting the browser's cookie) cannot make an
+# already-issued token stop working: a copy of it captured earlier would still authenticate after the user
+# believes they have logged out. This holds the signature of every explicitly logged-out token, with its
+# natural expiry, so verification can refuse a replay without needing a server-side session store for every
+# still-valid token. It is memory-only: a restart already invalidates every token anyway, since
+# _session_secret is re-randomised on each init().
+_revoked_signatures: Dict[str, float] = {}
 
 
 def get_data_dir() -> str:
@@ -335,12 +342,34 @@ def _create_session_token(username: str) -> str:
     return "%s.%s" % (payload_b64, _sign(payload_b64))
 
 
+def _prune_revoked(now: float) -> None:
+    expired = [sig for sig, expires_at in _revoked_signatures.items() if expires_at <= now]
+    for sig in expired:
+        del _revoked_signatures[sig]
+
+
+def revoke_session_token(token: str) -> None:
+    """Make *token* itself stop authenticating, even though it is still otherwise valid (not expired, and the
+    credentials have not changed since). Called on logout so a copy of the cookie captured earlier cannot
+    keep working after the user believes they have logged out."""
+    if not token or "." not in token:
+        return
+    _, signature = token.split(".", 1)
+    now = time.time()
+    with _lock:
+        _prune_revoked(now)
+        _revoked_signatures[signature] = now + SESSION_MAX_AGE
+
+
 def _verify_session_token(token: str) -> Optional[str]:
     if not token or "." not in token or not _session_secret:
         return None
     payload_b64, signature = token.split(".", 1)
     if not hmac.compare_digest(signature, _sign(payload_b64)):
         return None
+    with _lock:
+        if signature in _revoked_signatures:
+            return None
     try:
         payload = base64.urlsafe_b64decode(payload_b64.encode("utf-8")).decode("utf-8")
         parts = payload.rsplit("|", 2)
@@ -439,6 +468,7 @@ def reset_for_tests() -> None:
         _generated_token = None
         _env_managed = False
         _initialized = False
+        _revoked_signatures.clear()
 
 
 if __name__ == "__main__":

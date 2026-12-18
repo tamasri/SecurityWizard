@@ -135,6 +135,18 @@ def test_old_sessions_are_invalidated_after_a_change(locked, tmp_path):
     assert auth._verify_session_token(old_cookie) is None
 
 
+def test_logout_revokes_the_session_so_a_replayed_cookie_is_refused(locked, tmp_path):
+    """Regression (SW-12): logout only deleted the browser's cookie; the signed token itself kept working for
+    anyone who held a copy of it (e.g. from a proxy log or a shared terminal) until it naturally expired."""
+    user, password = _initial(tmp_path)
+    _login(locked, user, password)
+    old_cookie = locked.cookies.get(auth.SESSION_COOKIE)
+    assert locked.get("/api/status").status_code == 200
+    locked.post("/api/logout", headers=CSRF)
+    locked.cookies.set(auth.SESSION_COOKIE, old_cookie)  # replay the cookie the server told the browser to drop
+    assert locked.get("/api/status").status_code == 401
+
+
 def test_login_is_rate_limited(locked):
     codes = [_login(locked, "x", "y").status_code for _ in range(7)]
     assert 429 in codes

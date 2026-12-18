@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -120,6 +122,35 @@ def test_session_token_tamper(loopback_env, auth_enabled_env):
     token = auth._create_session_token("user1")
     tampered = token[:-2] + "aa"
     assert auth._verify_session_token(tampered) is None
+
+
+def test_revoked_session_token_stops_authenticating(loopback_env, auth_enabled_env):
+    """Regression (SW-12): logging out only deleted the browser's cookie -- the token itself, a stateless
+    signed value, kept authenticating for anyone holding a copy of it until it naturally expired."""
+    auth.init("0.0.0.0")
+    token = auth._create_session_token("user1")
+    assert auth._verify_session_token(token) == "user1"
+    auth.revoke_session_token(token)
+    assert auth._verify_session_token(token) is None
+
+
+def test_revoking_one_token_does_not_affect_another(loopback_env, auth_enabled_env, monkeypatch):
+    """Two tokens created in the same wall-clock second would otherwise be byte-for-byte identical (the
+    payload has only second resolution), so force the clock forward between them."""
+    auth.init("0.0.0.0")
+    clock = itertools.count(1_700_000_000.0, 1.0)
+    monkeypatch.setattr(auth.time, "time", lambda: next(clock))
+    first = auth._create_session_token("user1")
+    second = auth._create_session_token("user1")
+    auth.revoke_session_token(first)
+    assert auth._verify_session_token(first) is None
+    assert auth._verify_session_token(second) == "user1"
+
+
+def test_revoke_session_token_ignores_malformed_input(loopback_env, auth_enabled_env):
+    auth.init("0.0.0.0")
+    auth.revoke_session_token("")
+    auth.revoke_session_token("no-dot-here")  # must not raise
 
 
 def test_app_auth_disabled(loopback_env):

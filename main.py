@@ -216,7 +216,11 @@ async def login(request: Request, body: LoginRequest):
 
 
 @app.post("/api/logout")
-async def logout():
+async def logout(request: Request):
+    cookie = request.cookies.get(auth.SESSION_COOKIE, "")
+    if cookie:
+        auth.revoke_session_token(cookie)
+        security.audit_log("logout", _client(request), result="success")
     response = JSONResponse(content={"ok": True})
     response.delete_cookie(auth.SESSION_COOKIE)
     return response
