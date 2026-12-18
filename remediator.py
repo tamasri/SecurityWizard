@@ -2,6 +2,7 @@ import difflib
 import json
 import logging
 import os
+import secrets
 import shlex
 import shutil
 import stat
@@ -23,8 +24,36 @@ def _now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _snap_id(rid):
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + rid
+def _snap_id(rid, suffix=""):
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + rid + suffix
+
+
+def _new_snapshot_dir(remediation_id):
+    """Create a fresh, exclusively-owned snapshot directory under the backup root.
+
+    _snap_id()'s timestamp has only one-second resolution, so two applies of the same action within the
+    same second produce the same id; creating non-exclusively (as ensure_private_dir does, by design, for
+    directories meant to be reused) would silently merge the second apply's manifest into the first one's
+    directory, overwriting its recorded pre-state. os.makedirs() without exist_ok raises if the leaf already
+    exists, which is exactly the collision signal needed here -- on that signal, retry with a random suffix
+    appended to the id (still composed only of lowercase hex digits and underscores, so it still matches
+    SNAPSHOT_ID_RE without any change there) instead of silently reusing it.
+    """
+    common.ensure_private_dir(_bdir())
+    snap_id = _snap_id(remediation_id)
+    for _attempt in range(10):
+        snap_dir = os.path.join(_bdir(), snap_id)
+        try:
+            os.makedirs(snap_dir, mode=0o700)
+        except FileExistsError:
+            snap_id = _snap_id(remediation_id, suffix="_" + secrets.token_hex(3))
+            continue
+        try:
+            os.chmod(snap_dir, 0o700)
+        except OSError as exc:
+            logger.warning("Failed to set private permissions on %s: %s", snap_dir, exc)
+        return snap_dir
+    raise RuntimeError(f"could not allocate a unique snapshot directory for {remediation_id}")
 
 
 ACTIONS = {}
@@ -41,7 +70,9 @@ def _validate_remediation_id(rid: str) -> bool:
     return isinstance(rid, str) and rid in ACTIONS
 
 
-_lock = threading.Lock()
+# Reentrant: apply()'s own failure paths call rollback() to auto-revert while still holding this lock, and
+# that call must not deadlock against itself.
+_lock = threading.RLock()
 
 
 def _is_root():
@@ -319,12 +350,15 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
             return out
         run = runner or _run_cmd
         with _lock:
-            snap_dir = os.path.join(_bdir(), _snap_id(remediation_id))
-            # Tighten the backup root too: makedirs() only applies the requested mode to the leaf directory
-            # it creates, not to a parent it also had to create, and this may be the first thing to ever
-            # touch it (e.g. a foreground or custom-path run that skipped the installer).
-            common.ensure_private_dir(_bdir())
-            common.ensure_private_dir(snap_dir)
+            # Re-check now that we actually hold the lock: the check above ran before it, so a concurrent
+            # apply() for the same action could have already finished the identical change while we were
+            # waiting -- without this, we would blindly redo it (re-run commands, re-reload services, and
+            # create a spurious extra snapshot for a change that was already fully applied).
+            if _check_idempotent(plan):
+                out["message"] = "already applied"
+                out["ok"] = True
+                return out
+            snap_dir = _new_snapshot_dir(remediation_id)
             manifest = {
                 "snapshot_id": os.path.basename(snap_dir),
                 "created": _now_iso(),
@@ -491,38 +525,42 @@ def rollback(snapshot_id, force=False):
         if not os.path.isdir(snap_dir):
             out["message"] = "snapshot not found"
             return out
-        with open(os.path.join(snap_dir, "manifest.json")) as f:
-            m = json.load(f)
-        for entry in m.get("files", []):
-            p = entry["path"]
-            if entry["existed"]:
-                # A perm-only change never had its content backed up (see _perm_snapshot) -- there is
-                # nothing to copy back, only the mode/ownership to restore.
-                if entry.get("backup_file"):
-                    shutil.copy2(entry["backup_file"], p)
-                os.chmod(p, entry["mode"])
-                if _is_root():
-                    try:
-                        os.chown(p, entry["uid"], entry["gid"])
-                    except (OSError, PermissionError):
-                        pass
-            else:
-                if os.path.exists(p):
-                    os.unlink(p)
-            out["restored"].append(p)
-        for cmd in m.get("inverse_commands", []):
-            rc, so, se = _run_cmd(cmd)
-            if rc != 0:
-                out["message"] = (
-                    "files restored, but an inverse command failed, recovery required: "
-                    + shlex.join(cmd)
-                    + " rc="
-                    + str(rc)
-                    + (" " + se if se else "")
-                )
-                return out
-        out["ok"] = True
-        out["message"] = "rolled back"
+        # Share apply()'s lock: rollback mutates the same managed files that an in-progress apply() (or
+        # another concurrent rollback -- a manual one racing the dead-man switch's automatic revert, for
+        # instance) could be touching. Without serializing here too, the two could interleave their writes.
+        with _lock:
+            with open(os.path.join(snap_dir, "manifest.json")) as f:
+                m = json.load(f)
+            for entry in m.get("files", []):
+                p = entry["path"]
+                if entry["existed"]:
+                    # A perm-only change never had its content backed up (see _perm_snapshot) -- there is
+                    # nothing to copy back, only the mode/ownership to restore.
+                    if entry.get("backup_file"):
+                        shutil.copy2(entry["backup_file"], p)
+                    os.chmod(p, entry["mode"])
+                    if _is_root():
+                        try:
+                            os.chown(p, entry["uid"], entry["gid"])
+                        except (OSError, PermissionError):
+                            pass
+                else:
+                    if os.path.exists(p):
+                        os.unlink(p)
+                out["restored"].append(p)
+            for cmd in m.get("inverse_commands", []):
+                rc, so, se = _run_cmd(cmd)
+                if rc != 0:
+                    out["message"] = (
+                        "files restored, but an inverse command failed, recovery required: "
+                        + shlex.join(cmd)
+                        + " rc="
+                        + str(rc)
+                        + (" " + se if se else "")
+                    )
+                    return out
+            out["ok"] = True
+            out["message"] = "rolled back"
     except Exception as e:
         out["message"] = str(e)
     return out

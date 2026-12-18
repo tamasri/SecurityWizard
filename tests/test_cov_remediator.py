@@ -5,8 +5,11 @@ Everything happens inside tmp_path with fake actions; no real system file is eve
 
 import json
 import os
+import shutil
 import stat
 import sys
+import threading
+from datetime import datetime, timezone
 
 import pytest
 
@@ -54,6 +57,26 @@ def test_ids_and_timestamps():
     snap = remediator._snap_id("ufw_baseline")
     assert security.validate_snapshot_id(snap)
     assert remediator._now_iso().endswith("Z")
+
+
+def test_new_snapshot_dir_avoids_colliding_with_an_existing_one(env, monkeypatch):
+    """Regression (SW-10): _snap_id() has only one-second resolution, so two applies of the same action
+    within the same second previously produced the identical directory name -- the second one would
+    silently merge into the first one's snapshot directory, overwriting its recorded pre-state (and, since
+    manifest.json is written whole, losing it outright) instead of being recognised as a collision."""
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(remediator, "datetime", FixedDateTime)
+    first = remediator._new_snapshot_dir("fix_collide")
+    second = remediator._new_snapshot_dir("fix_collide")
+    assert first != second
+    assert os.path.isdir(first) and os.path.isdir(second)
+    assert security.validate_snapshot_id(os.path.basename(first))
+    assert security.validate_snapshot_id(os.path.basename(second))
 
 
 def test_validate_remediation_id_uses_the_registry(env, monkeypatch):
@@ -361,6 +384,89 @@ def test_apply_refusals(env, monkeypatch, setup, expected):
     result = remediator.apply(rid, confirm=setup != "no_confirm", precondition=precondition)
     assert expected in result["message"]
     assert result["ok"] is (setup == "idempotent")
+
+
+def test_apply_rechecks_idempotence_once_it_holds_the_lock(env, monkeypatch):
+    """Regression (SW-10): the idempotence check ran once, before the lock was acquired. A concurrent
+    apply() for the same action could finish the identical change while this call was waiting for the lock;
+    without a re-check, this call would blindly redo it (re-run commands, create a spurious extra
+    snapshot) instead of recognising the change was already made."""
+    target = env / "f.conf"
+    target.write_text("old\n", encoding="utf-8")
+    plan = {"file_changes": [{"path": str(target), "new_content": "new\n"}], "commands": [["should-not-run"]]}
+    _register(monkeypatch, "fix_race", plan)
+    # The pre-lock check sees "old" (not yet applied) and proceeds; by the time the lock is acquired, a
+    # concurrent caller has already written "new" -- simulated here by writing it directly rather than with
+    # a second thread, since the two idempotence checks read the exact same plan dict regardless.
+    real_check = remediator._check_idempotent
+    calls = []
+
+    def spy_check(p):
+        calls.append(p)
+        if len(calls) == 2:
+            target.write_text("new\n", encoding="utf-8")
+        return real_check(p)
+
+    monkeypatch.setattr(remediator, "_check_idempotent", spy_check)
+    result = remediator.apply("fix_race", confirm=True, runner=Runner())
+    assert result == {"ok": True, "message": "already applied", "snapshot_id": None, "output": []}
+    assert len(calls) == 2  # the pre-lock check, then the one re-run after acquiring the lock
+
+
+def test_apply_holds_its_lock_against_other_threads_during_mutation(env, monkeypatch):
+    """Regression (SW-10): prove the lock genuinely excludes other threads for the whole mutation, not just
+    that it exists."""
+    target = env / "f.conf"
+    target.write_text("old\n", encoding="utf-8")
+    probe_result = {}
+
+    def probe_from_other_thread():
+        probe_result["acquired"] = remediator._lock.acquire(blocking=False)
+        if probe_result["acquired"]:
+            remediator._lock.release()
+
+    def runner_that_probes(cmd):
+        t = threading.Thread(target=probe_from_other_thread)
+        t.start()
+        t.join(timeout=2)
+        return (0, "", "")
+
+    plan = {"file_changes": [{"path": str(target), "new_content": "new\n"}], "commands": [["probe"]]}
+    _register(monkeypatch, "fix_probe", plan)
+    result = remediator.apply("fix_probe", confirm=True, runner=runner_that_probes)
+    assert result["ok"] is True
+    assert probe_result["acquired"] is False
+
+
+def test_rollback_shares_apply_s_lock_against_other_threads(env, monkeypatch):
+    """Regression (SW-10): rollback() previously took no lock at all, so it could run concurrently with an
+    in-progress apply() (or another rollback, e.g. a manual one racing the dead-man switch's automatic
+    revert) touching the same backup directory."""
+    target = env / "f.conf"
+    target.write_text("original\n", encoding="utf-8")
+    plan = {"file_changes": [{"path": str(target), "new_content": "v1\n"}]}
+    _register(monkeypatch, "fix_probe2", plan)
+    applied = remediator.apply("fix_probe2", confirm=True, runner=Runner())
+    assert applied["ok"] is True
+
+    probe_result = {}
+    real_copy2 = shutil.copy2
+
+    def spy_copy2(src, dst, *args, **kwargs):
+        def probe():
+            probe_result["acquired"] = remediator._lock.acquire(blocking=False)
+            if probe_result["acquired"]:
+                remediator._lock.release()
+
+        t = threading.Thread(target=probe)
+        t.start()
+        t.join(timeout=2)
+        return real_copy2(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(remediator.shutil, "copy2", spy_copy2)
+    result = remediator.rollback(applied["snapshot_id"])
+    assert result["ok"] is True
+    assert probe_result["acquired"] is False
 
 
 def test_apply_writes_files_runs_commands_and_records_a_snapshot(env, monkeypatch):
