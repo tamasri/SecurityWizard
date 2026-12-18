@@ -111,7 +111,11 @@ ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
 ReadWritePaths=/var/backups/securitywizard /etc /var/log
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
+# CAP_SYS_PTRACE is deliberately NOT included: nothing in this project ptraces or inspects another
+# process's memory, and granting it would let a compromised web-facing request handler attach to and
+# control ANY other process on the host -- a severe, unrelated blast-radius increase for no capability
+# this service actually uses.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 Environment=SECURITYWIZARD_DRY_RUN_ONLY=1
 

@@ -29,6 +29,20 @@ def test_setup_sh_contains_key_strings():
     assert "set -e" not in content
 
 
+def test_setup_sh_drops_unused_ptrace_capability():
+    """Regression (SW-08): CAP_SYS_PTRACE let a compromised request handler attach to and control any other
+    process on the host, and nothing in this project ptraces or inspects another process's memory -- it must
+    stay out of the unit's CapabilityBoundingSet. The capabilities the service's own actions genuinely use
+    (ufw/iptables via CAP_NET_ADMIN, chown/chmod via CAP_CHOWN/CAP_FOWNER, reading and writing managed files
+    regardless of their current ownership/mode via CAP_DAC_READ_SEARCH/CAP_DAC_OVERRIDE) must stay."""
+    with open("setup.sh", "r", encoding="utf-8") as f:
+        content = f.read()
+    [line] = [ln for ln in content.splitlines() if ln.startswith("CapabilityBoundingSet=")]
+    caps = set(line.split("=", 1)[1].split())
+    assert "CAP_SYS_PTRACE" not in caps
+    assert caps == {"CAP_DAC_READ_SEARCH", "CAP_NET_ADMIN", "CAP_CHOWN", "CAP_FOWNER", "CAP_DAC_OVERRIDE"}
+
+
 def test_setup_sh_apt_update_not_fatal():
     with open("setup.sh", "r", encoding="utf-8") as f:
         content = f.read()
