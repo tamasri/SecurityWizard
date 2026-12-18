@@ -120,6 +120,21 @@ def read_text(path: str, default: str = "") -> str:
         return default
 
 
+def read_text_or_none(path: str) -> Optional[str]:
+    """Like read_text(), but returns None on any read failure instead of a default string.
+
+    For callers where a failed read must be told apart from successfully reading empty or absent content:
+    a default string collapsing both cases lets a read failure (permission denied, I/O error) be silently
+    treated as "nothing found" or "content is safe", when in fact nothing was verified at all.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception as exc:
+        logger.warning("Failed to read %s: %s", path, exc)
+        return None
+
+
 def is_root() -> bool:
     try:
         return os.geteuid() == 0  # type: ignore[attr-defined]

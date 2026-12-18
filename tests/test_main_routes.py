@@ -28,6 +28,29 @@ def client(monkeypatch):
     auth.reset_for_tests()
 
 
+def test_health_is_ok_by_default(client):
+    resp = client.get("/api/health")
+    assert resp.status_code == 200 and resp.json()["status"] == "ok"
+
+
+def test_health_reports_degraded_when_startup_could_not_rearm_a_safety_timer(monkeypatch):
+    """Regression (SW-25): a startup failure to re-arm a pending change's safety timer was logged and
+    then silently continued past -- /api/health always said "ok" regardless, with no way to tell."""
+    monkeypatch.setenv("SECURITYWIZARD_AUTH", "0")
+
+    def boom():
+        raise RuntimeError("could not read the backup directory")
+
+    monkeypatch.setattr(remediator, "recover_deadman", boom)
+    main._startup_degraded = False
+    with TestClient(main.app, base_url="http://127.0.0.1:8443") as test_client:
+        resp = test_client.get("/api/health")
+        assert resp.status_code == 503
+        assert resp.json()["status"] == "degraded"
+        assert "could not read the backup directory" not in resp.text  # no sensitive detail over the API
+    main._startup_degraded = False
+
+
 def _fake_scan(progress_cb=None):
     if progress_cb:
         progress_cb(1, 1, "network")

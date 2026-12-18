@@ -14,6 +14,7 @@ from common import (
     STATUS_WARNING,
     make_check,
     read_text,
+    read_text_or_none,
     run_cmd,
     skipped_check,
 )
@@ -426,7 +427,11 @@ def _evaluate_sshd_config_permissions(mode: int, uid: int) -> str:
     # Check for secrets in the file
     path = "/etc/ssh/sshd_config"
     if os.path.isfile(path):
-        content = read_text(path)
+        content = read_text_or_none(path)
+        if content is None:
+            # A read failure is not evidence the file is clean: it must not fall through to a status
+            # that implies the content (no embedded private key) was actually verified.
+            return STATUS_WARNING
         if "PRIVATE KEY" in content or "RSA PRIVATE KEY" in content or "OPENSSH PRIVATE KEY" in content:
             return STATUS_CRITICAL
     # 0644 is the distro default: INFO

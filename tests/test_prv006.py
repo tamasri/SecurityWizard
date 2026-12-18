@@ -51,7 +51,7 @@ def test_sshd_config_non_root_owner_is_critical():
 def test_sshd_config_with_private_key_is_critical():
     """sshd_config containing a private key block should be critical."""
     with patch("checks_privilege.os.path.isfile", return_value=True):
-        with patch("checks_privilege.read_text", return_value="RSA PRIVATE KEY-----\nabc\ndef\n"):
+        with patch("checks_privilege.read_text_or_none", return_value="RSA PRIVATE KEY-----\nabc\ndef\n"):
             status = _evaluate_sshd_config_permissions(0o644, 0)
             assert status == STATUS_CRITICAL
 
@@ -60,8 +60,17 @@ def test_sshd_config_password_auth_setting_is_not_a_secret():
     """A PasswordAuthentication line (or its commented default) is a setting, not a secret: the SSH checks judge it."""
     for content in ("PasswordAuthentication yes\n", "#PasswordAuthentication yes\nPasswordAuthentication no\n"):
         with patch("checks_privilege.os.path.isfile", return_value=True):
-            with patch("checks_privilege.read_text", return_value=content):
+            with patch("checks_privilege.read_text_or_none", return_value=content):
                 assert _evaluate_sshd_config_permissions(0o644, 0) == STATUS_INFO
+
+
+def test_sshd_config_unreadable_content_is_not_silently_treated_as_clean():
+    """Regression (SW-21): a read failure on sshd_config (e.g. permission denied) must not fall through
+    to the mode-based PASS/INFO path as if the content had actually been checked for an embedded key."""
+    with patch("checks_privilege.os.path.isfile", return_value=True):
+        with patch("checks_privilege.read_text_or_none", return_value=None):
+            status = _evaluate_sshd_config_permissions(0o640, 0)
+            assert status != STATUS_PASS
 
 
 def test_sshd_config_world_writable_only_is_critical():
@@ -80,7 +89,7 @@ def test_check_sshd_config_0644_root():
 
     with patch("checks_privilege.os.path.isfile", return_value=True):
         with patch("checks_privilege.os.stat", return_value=mock_stat):
-            with patch("checks_privilege.read_text", return_value=""):
+            with patch("checks_privilege.read_text_or_none", return_value=""):
                 result = _check_sshd_config()
                 assert result["status"] != STATUS_CRITICAL
                 assert result["status"] == STATUS_INFO
@@ -95,7 +104,7 @@ def test_check_sshd_config_0666():
 
     with patch("checks_privilege.os.path.isfile", return_value=True):
         with patch("checks_privilege.os.stat", return_value=mock_stat):
-            with patch("checks_privilege.read_text", return_value=""):
+            with patch("checks_privilege.read_text_or_none", return_value=""):
                 result = _check_sshd_config()
                 assert result["status"] == STATUS_CRITICAL
 
@@ -109,7 +118,7 @@ def test_check_sshd_config_non_root_owner():
 
     with patch("checks_privilege.os.path.isfile", return_value=True):
         with patch("checks_privilege.os.stat", return_value=mock_stat):
-            with patch("checks_privilege.read_text", return_value=""):
+            with patch("checks_privilege.read_text_or_none", return_value=""):
                 result = _check_sshd_config()
                 assert result["status"] == STATUS_CRITICAL
 

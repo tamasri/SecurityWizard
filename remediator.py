@@ -320,6 +320,12 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
         if _drun():
             out["message"] = "dry-run only"
             return out
+        if security.is_readonly():
+            # Enforced here too, not only by the route that calls apply(): read-only must hold regardless
+            # of which caller reaches this function, not depend on every future call site remembering the
+            # check.
+            out["message"] = "read-only mode"
+            return out
         if not _is_root() and not _allow_nonroot():
             out["message"] = "requires root"
             return out
@@ -517,6 +523,12 @@ def rollback(snapshot_id, force=False):
     try:
         if _drun() and not force:
             out["message"] = "dry-run only"
+            return out
+        if security.is_readonly() and not force:
+            # Same rationale as apply(): enforced here too, not only at the route. `force` is left exempt
+            # for the dead-man watchdog's own automatic revert of a change it already applied -- the same
+            # exemption dry-run already makes above.
+            out["message"] = "read-only mode"
             return out
         if not snapshot_id or not all(c.isalnum() or c in "_.-" for c in snapshot_id):
             out["message"] = "invalid snapshot id"

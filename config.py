@@ -274,6 +274,24 @@ def _validate_suid_file(entry: Any, index: int) -> SuidFileAllow:
     return SuidFileAllow(path=path, reason=reason)
 
 
+#: link-local and cloud-metadata ranges that must never be reachable through an active-testing target,
+#: regardless of what an operator puts in securitywizard.toml: there is no legitimate reason for this
+#: tool's TLS/HTTP probes to touch a cloud metadata endpoint, and admitting one by mistake (a typo, a
+#: copy-pasted example) would let a probe fetch instance credentials instead of auditing a real host.
+_BLOCKED_TARGET_NETWORKS = [
+    ipaddress.ip_network("169.254.0.0/16"),  # IPv4 link-local, includes the 169.254.169.254 metadata IP
+    ipaddress.ip_network("fe80::/10"),  # IPv6 link-local
+    ipaddress.ip_network("fd00:ec2::254/128"),  # AWS IMDSv2 IPv6 metadata address
+]
+
+
+def _blocked_target_network(ip: Any) -> Optional[Any]:
+    for net in _BLOCKED_TARGET_NETWORKS:
+        if ip.version == net.version and ip in net:
+            return net
+    return None
+
+
 def _validate_pentest_target(entry: Any, index: int) -> PentestTarget:
     if not isinstance(entry, dict):
         raise ConfigError(f"pentest.targets[{index}] must be a table")
@@ -285,6 +303,29 @@ def _validate_pentest_target(entry: Any, index: int) -> PentestTarget:
         raise ConfigError(f"pentest.targets[{index}].cidr must be a string")
     if bool(host) == bool(cidr):
         raise ConfigError(f"pentest.targets[{index}] must set exactly one of 'host' or 'cidr'")
+    if host:
+        try:
+            host_ip = ipaddress.ip_address(host)
+        except ValueError:
+            host_ip = None
+        if host_ip is not None:
+            blocked = _blocked_target_network(host_ip)
+            if blocked is not None:
+                raise ConfigError(
+                    f"pentest.targets[{index}].host '{host}' falls in {blocked}, a link-local/metadata "
+                    "range, and cannot be an active-testing target"
+                )
+    if cidr:
+        try:
+            cidr_net = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            raise ConfigError(f"pentest.targets[{index}].cidr '{cidr}' is not a valid CIDR")
+        for blocked in _BLOCKED_TARGET_NETWORKS:
+            if cidr_net.version == blocked.version and cidr_net.overlaps(blocked):
+                raise ConfigError(
+                    f"pentest.targets[{index}].cidr '{cidr}' overlaps {blocked}, a link-local/metadata "
+                    "range, and cannot be an active-testing target"
+                )
     reason = entry.get("reason", "")
     if not isinstance(reason, str):
         raise ConfigError(f"pentest.targets[{index}].reason must be a string")

@@ -84,6 +84,17 @@ def test_check_origin_allowed_mismatching_origin():
     assert security.check_origin_allowed(MockRequest()) is False
 
 
+def test_check_origin_allowed_matching_origin_with_a_non_default_port():
+    """Regression (SW-23): ALLOWED_HOSTS is configured without a port, and auth.check_host_allowed()
+    already strips the port from the Host header for the same reason -- check_origin_allowed() must apply
+    the same normalization, or every request on a non-default port is rejected as a different host."""
+
+    class MockRequest:
+        headers = {"origin": "http://localhost:8443"}
+
+    assert security.check_origin_allowed(MockRequest()) is True
+
+
 def test_check_origin_allowed_matching_referer():
     """Test origin check with matching Referer header."""
 

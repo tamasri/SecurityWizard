@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 import auth
@@ -31,8 +31,15 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 CSRF_HEADER_VALUE = "SecurityWizard"
 
 
+#: set when startup could not re-arm a pending change's safety timer -- an unconfirmed risky change left
+#: without an active watchdog is a real safety gap, not something to silently continue past. /api/health
+#: reports this (with no detail beyond the fact itself; the full reason is in the server log only).
+_startup_degraded = False
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _startup_degraded
     auth.init(os.environ.get("SECURITYWIZARD_BIND", "127.0.0.1"))
     security.init()
     try:
@@ -41,6 +48,7 @@ async def lifespan(_app: FastAPI):
             logger.warning("Re-armed the safety timer of %d unconfirmed change(s)", len(recovered))
     except Exception:
         logger.exception("Could not process pending safety timers")
+        _startup_degraded = True
     yield
 
 
@@ -85,15 +93,21 @@ class DeadmanRequest(BaseModel):
     token: str
 
 
+#: no legitimate username/password is anywhere near this long; rejecting an oversized one up front means
+#: the expensive hashing path (argon2/PBKDF2) never has to run over a multi-megabyte attacker-supplied
+#: value just to find out it's wrong.
+MAX_CREDENTIAL_LENGTH = 1024
+
+
 class LoginRequest(BaseModel):
-    username: Optional[str] = None
-    password: str = ""
+    username: Optional[str] = Field(default=None, max_length=MAX_CREDENTIAL_LENGTH)
+    password: str = Field(default="", max_length=MAX_CREDENTIAL_LENGTH)
 
 
 class ChangeCredentialsRequest(BaseModel):
-    current_password: str
-    new_password: str
-    new_username: Optional[str] = None
+    current_password: str = Field(max_length=MAX_CREDENTIAL_LENGTH)
+    new_password: str = Field(max_length=MAX_CREDENTIAL_LENGTH)
+    new_username: Optional[str] = Field(default=None, max_length=MAX_CREDENTIAL_LENGTH)
 
 
 # --- helpers --------------------------------------------------------------------------------------
@@ -165,6 +179,8 @@ async def index():
 
 @app.get("/api/health")
 async def health():
+    if _startup_degraded:
+        return JSONResponse(status_code=503, content={"status": "degraded"})
     return {"status": "ok"}
 
 
@@ -203,7 +219,10 @@ async def login(request: Request, body: LoginRequest):
             return _session_response(request, {"ok": True}, "token-user")
     elif mode in ("credentials", "password"):
         username = body.username if body.username else (auth.get_username() if mode == "password" else "")
-        if auth.verify_login(username or "", body.password):
+        # verify_login() runs argon2/PBKDF2, deliberately expensive CPU-bound work -- running it inline in
+        # this async route would block the event loop (and every other concurrent request) for its
+        # duration on every login attempt, not just a malicious flood of them.
+        if await run_in_threadpool(auth.verify_login, username or "", body.password):
             security.audit_log("login", client, result="success")
             return _session_response(
                 request, {"ok": True, "using_default_credentials": auth.using_default_credentials()}, username or ""

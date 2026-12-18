@@ -100,20 +100,20 @@ def test_current_value_shows_mode_owner_and_group(monkeypatch):
 
 def test_sshd_config_permission_evaluation(monkeypatch):
     FakeFS(monkeypatch, files={"/etc/ssh/sshd_config": (0o644, 0, 0)})
-    monkeypatch.setattr(checks_privilege, "read_text", lambda path: "Port 22\n")
+    monkeypatch.setattr(checks_privilege, "read_text_or_none", lambda path: "Port 22\n")
     evaluate = checks_privilege._evaluate_sshd_config_permissions
     assert evaluate(0o644, 0) == STATUS_INFO
     assert evaluate(0o640, 0) == STATUS_PASS and evaluate(0o600, 0) == STATUS_PASS and evaluate(0o400, 0) == STATUS_PASS
     assert evaluate(0o664, 0) == STATUS_CRITICAL and evaluate(0o646, 0) == STATUS_CRITICAL
     assert evaluate(0o644, 1000) == STATUS_CRITICAL
     for secret in ("-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----"):
-        monkeypatch.setattr(checks_privilege, "read_text", lambda path, s=secret: s)
+        monkeypatch.setattr(checks_privilege, "read_text_or_none", lambda path, s=secret: s)
         assert evaluate(0o644, 0) == STATUS_CRITICAL
 
 
 def test_sshd_config_check_reports_value_and_remediation(monkeypatch):
     FakeFS(monkeypatch, files={"/etc/ssh/sshd_config": (0o644, 0, 0)})
-    monkeypatch.setattr(checks_privilege, "read_text", lambda path: "Port 22\n")
+    monkeypatch.setattr(checks_privilege, "read_text_or_none", lambda path: "Port 22\n")
     result = checks_privilege._check_sshd_config()
     assert result["status"] == STATUS_INFO and result["current_value"] == "0644 root:root"
     assert result["remediation_id"] == "fix_perm_sshd_config"

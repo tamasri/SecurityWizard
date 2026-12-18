@@ -136,6 +136,15 @@ def test_login_success_and_failure(locked, tmp_path):
     assert locked.get("/api/status").status_code == 200
 
 
+def test_oversized_login_fields_are_rejected_before_hashing(locked, tmp_path):
+    """Regression (SW-24): login had no max length on username/password, so an attacker could force the
+    expensive argon2/PBKDF2 path to run over a multi-megabyte value on every attempt. A validation error
+    (422) means Pydantic rejected it before verify_login() ever ran."""
+    _initial(tmp_path)
+    resp = _login(locked, "a" * 2000, "b" * 2000)
+    assert resp.status_code == 422
+
+
 def test_state_reports_default_credentials_only_after_login(locked, tmp_path):
     state = locked.get("/api/auth/state").json()
     assert state["auth_required"] is True and state["authenticated"] is False

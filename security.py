@@ -89,6 +89,17 @@ def validate_snapshot_id(sid: str) -> bool:
     return bool(SNAPSHOT_ID_RE.match(sid))
 
 
+def _host_without_port(host: str) -> str:
+    """Strip an optional :port suffix, IPv6-bracket aware -- the same normalization auth.check_host_allowed()
+    applies to the Host header, so the same ALLOWED_HOSTS entries (configured without a port) work for
+    Origin/Referer comparison too, instead of every request on a non-default port being rejected as if it
+    came from a different, disallowed host."""
+    if host.startswith("["):
+        end = host.find("]")
+        return host[1:end] if end > 0 else host
+    return host.split(":", 1)[0]
+
+
 def check_origin_allowed(request) -> bool:
     """Check if the Origin or Referer header matches an allowed host.
 
@@ -123,7 +134,7 @@ def check_origin_allowed(request) -> bool:
         # No allowed hosts configured, allow all
         return True
 
-    return host in ALLOWED_HOSTS
+    return _host_without_port(host) in ALLOWED_HOSTS
 
 
 def check_rate_limit(endpoint: str, client_ip: str) -> bool:

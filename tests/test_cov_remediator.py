@@ -349,6 +349,7 @@ def test_preview_turns_a_malformed_plan_into_a_blocked_result(env, monkeypatch):
     [
         ("no_confirm", "confirm must be True"),
         ("dry_run", "dry-run only"),
+        ("readonly", "read-only mode"),
         ("not_root", "requires root"),
         ("unknown", "Unknown remediation"),
         ("plan_error", "build_plan failed"),
@@ -371,6 +372,10 @@ def test_apply_refusals(env, monkeypatch, setup, expected):
         precondition = lambda p: "would lock you out"  # noqa: E731
     if setup == "dry_run":
         monkeypatch.setenv("SECURITYWIZARD_DRY_RUN_ONLY", "1")
+    if setup == "readonly":
+        # Regression (SW-25): read-only must be enforced here, inside apply() itself, not only by the
+        # route that is supposed to check security.is_readonly() before ever calling this function.
+        monkeypatch.setenv("SECURITYWIZARD_READONLY", "1")
     if setup == "not_root":
         monkeypatch.delenv("SECURITYWIZARD_ALLOW_NONROOT")
     _register(monkeypatch, "fix_x", plan)
@@ -642,6 +647,15 @@ def test_list_backups_never_raises(env, monkeypatch):
 @pytest.mark.parametrize("snapshot", ["", None, "../escape", "has space", "a/b"])
 def test_rollback_rejects_invalid_ids(env, snapshot):
     assert remediator.rollback(snapshot) == {"ok": False, "message": "invalid snapshot id", "restored": []}
+
+
+def test_rollback_refuses_in_readonly_mode_unless_forced(env, monkeypatch):
+    """Regression (SW-25): read-only must be enforced inside rollback() itself, not only by the route.
+    The dead-man watchdog's own automatic revert (force=True) stays exempt, same as dry-run above it."""
+    monkeypatch.setenv("SECURITYWIZARD_READONLY", "1")
+    assert remediator.rollback("20260101T000000_missing")["message"] == "read-only mode"
+    # force=True still reaches the normal "not found" path rather than being blocked by read-only.
+    assert remediator.rollback("20260101T000000_missing", force=True)["message"] == "snapshot not found"
 
 
 def test_rollback_unknown_snapshot(env):
