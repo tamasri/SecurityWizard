@@ -576,3 +576,25 @@ def test_a_plan_that_only_runs_commands_is_never_considered_applied(env, monkeyp
     result = remediator.apply("fix_commands_only", confirm=True, runner=runner)
     assert result["ok"] is True and result["message"] == "applied"
     assert runner.calls == [["ufw", "default", "deny"], ["ufw", "enable"]]
+
+
+def test_snapshot_paths_do_not_make_a_plan_look_already_applied(env, monkeypatch):
+    """Regression (SW-04): the UFW baseline backs up its state files with their current, unchanged content
+    (so _check_idempotent could never see a real difference there) while the real change is in "commands".
+    Treating those files as file_changes made the plan always look already applied and skipped the commands
+    entirely. They must be "snapshot_paths" instead, and never count toward idempotency."""
+    state_file = env / "etc" / "default" / "ufw"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text("IPV6=yes\n", encoding="utf-8")
+    plan = {"commands": [["ufw", "default", "deny"], ["ufw", "enable"]], "snapshot_paths": [str(state_file)]}
+    assert remediator._check_idempotent(plan) is False
+    runner = Runner()
+    _register(monkeypatch, "fix_ufw_like", plan)
+    result = remediator.apply("fix_ufw_like", confirm=True, runner=runner)
+    assert result["ok"] is True and result["message"] == "applied"
+    assert runner.calls == [["ufw", "default", "deny"], ["ufw", "enable"]]
+    manifest = json.loads((env / "backups" / result["snapshot_id"] / "manifest.json").read_text(encoding="utf-8"))
+    assert [f["path"] for f in manifest["files"]] == [str(state_file)]
+    assert manifest["files"][0]["existed"] is True
+    # the file itself is untouched (snapshot_paths never get written to), only backed up for a later restore
+    assert state_file.read_text(encoding="utf-8") == "IPV6=yes\n"

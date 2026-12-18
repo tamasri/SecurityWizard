@@ -156,5 +156,22 @@ class TestPlanDeterminism:
             plan1 = actions_network._build_ufw_baseline()
             plan2 = actions_network._build_ufw_baseline()
             assert plan1["file_changes"] == plan2["file_changes"]
+            assert plan1["snapshot_paths"] == plan2["snapshot_paths"]
             assert plan1["commands"] == plan2["commands"]
             assert plan1["blockers"] == plan2["blockers"]
+
+
+class TestUfwBaselineNeverLooksAlreadyApplied:
+    def test_state_files_are_snapshot_paths_not_file_changes(self):
+        """Regression (SW-04): the UFW state files must be backed up via snapshot_paths, never file_changes --
+        a file_changes entry whose new_content is the file's own current content would make the remediator's
+        idempotency check always pass and skip the actual "ufw enable" commands below."""
+        with (
+            patch.object(actions_network, "_ufw_installed", return_value=True),
+            patch.object(actions_network, "_detect_ssh_ports", return_value=[22]),
+            patch("os.path.exists", return_value=True),
+        ):
+            plan = actions_network._build_ufw_baseline()
+        assert plan["file_changes"] == []
+        assert set(plan["snapshot_paths"]) == set(actions_network._UFW_STATE_FILES)
+        assert plan["commands"]  # the actual change must still be present

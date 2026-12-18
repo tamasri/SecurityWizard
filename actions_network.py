@@ -50,16 +50,12 @@ def _current_after_rules() -> str:
     return read_text("/etc/ufw/after.rules")
 
 
-def _current_default_ufw() -> str:
-    return read_text("/etc/default/ufw")
-
-
-def _current_user_rules() -> str:
-    return read_text("/etc/ufw/user.rules")
-
-
-def _current_user6_rules() -> str:
-    return read_text("/etc/ufw/user6.rules")
+# The UFW state files the baseline backs up before changing anything. They are passed to the
+# remediator as "snapshot_paths", not "file_changes": their *content* is never what we want to change (the
+# actual effect is entirely in the "commands" below), so the remediator's idempotency check must never compare
+# their current content against a "desired" one -- that comparison would always trivially pass, since the plan
+# does not propose any content for them, and would hide the real commands from ever running.
+_UFW_STATE_FILES = ("/etc/default/ufw", "/etc/ufw/user.rules", "/etc/ufw/user6.rules")
 
 
 # ---------------------------------------------------------------------------
@@ -70,13 +66,13 @@ def _current_user6_rules() -> str:
 def _build_ufw_baseline() -> dict:
     blockers: list[str] = []
     warnings: list[str] = []
-    file_changes: list[dict] = []
 
     if not _ufw_installed():
         blockers.append("ufw is not installed on this system.")
         return {
             "file_changes": [],
             "perm_changes": [],
+            "snapshot_paths": [],
             "validate_commands": [],
             "commands": [],
             "inverse_commands": [["ufw", "reload"]],
@@ -92,6 +88,7 @@ def _build_ufw_baseline() -> dict:
         return {
             "file_changes": [],
             "perm_changes": [],
+            "snapshot_paths": [],
             "validate_commands": [],
             "commands": [],
             "inverse_commands": [["ufw", "reload"]],
@@ -101,15 +98,12 @@ def _build_ufw_baseline() -> dict:
             "precondition": lambda: _ufw_precondition(),
         }
 
-    # Snapshot the three UFW state files with their CURRENT (unchanged) content.
-    # The remediator engine will back them up, and the inverse_commands will reload UFW.
-    for path, reader in (
-        ("/etc/default/ufw", _current_default_ufw),
-        ("/etc/ufw/user.rules", _current_user_rules),
-        ("/etc/ufw/user6.rules", _current_user6_rules),
-    ):
-        if os.path.exists(path):
-            file_changes.append({"path": path, "new_content": reader()})
+    # Back up the UFW state files as they are now, for the inverse_commands reload to restore. These are
+    # "snapshot_paths", not "file_changes": the baseline does not propose any new content for them, so they
+    # must never be compared for idempotency the way a real content change would be (see the note above
+    # _UFW_STATE_FILES) -- that comparison would always trivially match and hide the commands below from
+    # ever running.
+    snapshot_paths = [path for path in _UFW_STATE_FILES if os.path.exists(path)]
 
     commands: list[list[str]] = [
         ["ufw", "default", "deny", "incoming"],
@@ -125,8 +119,9 @@ def _build_ufw_baseline() -> dict:
     )
 
     return {
-        "file_changes": file_changes,
+        "file_changes": [],
         "perm_changes": [],
+        "snapshot_paths": snapshot_paths,
         "validate_commands": [["ufw", "status"]],
         "commands": commands,
         "inverse_commands": [["ufw", "reload"]],

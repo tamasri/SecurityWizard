@@ -317,6 +317,14 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
                 if entry is None:
                     entry = {"path": p, "existed": False, "backup_file": None, "mode": None, "uid": None, "gid": None}
                 manifest["files"].append(entry)
+            for p in plan.get("snapshot_paths", []):
+                # Backed up for the inverse_commands restore only; unlike file_changes/perm_changes there is no
+                # proposed new content or mode for these paths, so _check_idempotent() must never see them --
+                # the plan's "commands" are the actual change, and must run every time they are not yet applied.
+                entry = _file_snapshot(p, snap_dir)
+                if entry is None:
+                    entry = {"path": p, "existed": False, "backup_file": None, "mode": None, "uid": None, "gid": None}
+                manifest["files"].append(entry)
             with open(os.path.join(snap_dir, "manifest.json"), "w") as f:
                 json.dump(manifest, f, indent=2)
             out["snapshot_id"] = os.path.basename(snap_dir)
