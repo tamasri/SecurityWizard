@@ -77,6 +77,25 @@ def test_no_headers_at_all_is_critical_and_lists_everything_missing():
         assert label in web001["current_value"]
 
 
+def test_empty_header_values_count_as_missing_not_present():
+    """Regression (SW-16): a header present but empty (e.g. "Content-Security-Policy:" with no value)
+    gives none of the protection its presence would imply, and must not be scored as present."""
+    headers = dict(FULL_HEADERS)
+    headers["content-security-policy"] = ""
+    headers["x-frame-options"] = "   "
+    [web001, _web002] = checks_web.check_security_headers("example.com", fetch=lambda h, p, t: headers)
+    assert web001["status"] != STATUS_PASS
+    assert "Content-Security-Policy" in web001["current_value"].split("Missing:")[1]
+    assert "X-Frame-Options" in web001["current_value"].split("Missing:")[1]
+
+
+def test_empty_hsts_value_produces_no_web_002_check():
+    headers = dict(FULL_HEADERS)
+    headers["strict-transport-security"] = ""
+    results = checks_web.check_security_headers("example.com", fetch=lambda h, p, t: headers)
+    assert len(results) == 1  # WEB-001 only, no WEB-002 for an effectively-absent header
+
+
 def test_headers_are_matched_case_insensitively():
     headers = {k.upper(): v for k, v in FULL_HEADERS.items()}
     [web001, _web002] = checks_web.check_security_headers("example.com", fetch=lambda h, p, t: headers)
@@ -147,6 +166,42 @@ def test_run_checks_covers_every_configured_domain(tmp_path, monkeypatch):
         host = r["title"].split(":")[0]
         ids_by_host.setdefault(host, []).append(r["id"])
     assert ids_by_host == {"a.example.com": ["WEB-001", "WEB-002"], "b.example.com": ["WEB-001", "WEB-002"]}
+
+
+def test_fetch_headers_never_buffers_more_than_the_drain_cap(monkeypatch):
+    """Regression (SW-16): the docstring promises the body is never buffered beyond draining the socket,
+    but the old code called resp.read() with no size bound at all. A large or slow-streamed body must
+    not be read in full."""
+
+    class _FakeResponse:
+        def __init__(self):
+            self.served = 0
+
+        def getheaders(self):
+            return [("X-Frame-Options", "DENY")]
+
+        def read(self, n=None):
+            # Behaves like an endless body: always has more to give.
+            chunk = b"x" * (n or 1 << 20)
+            self.served += len(chunk)
+            return chunk
+
+    class _FakeConn:
+        def __init__(self, host, port, timeout=5.0, context=None):
+            self.response = _FakeResponse()
+
+        def request(self, *a, **kw):
+            pass
+
+        def getresponse(self):
+            return self.response
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(checks_web, "HTTPSConnection", _FakeConn)
+    headers = checks_web._fetch_headers("example.com")
+    assert headers == {"x-frame-options": "DENY"}
 
 
 def test_run_checks_turns_an_unexpected_error_into_a_skipped_result(tmp_path, monkeypatch):

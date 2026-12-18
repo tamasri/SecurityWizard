@@ -116,6 +116,28 @@ def test_timeout_produces_skipped(monkeypatch):
     assert "timed out after 0.2 s" in skipped[0]["current_value"]
 
 
+def test_module_timeout_does_not_wait_for_the_stuck_worker_to_finish(monkeypatch):
+    """Regression (SW-20): _run_module_with_timeout used ThreadPoolExecutor as a context manager, whose
+    __exit__ blocks (shutdown(wait=True)) until the worker thread actually finishes -- so a 0.1s timeout
+    request only returned once the real (slow/stuck) work completed, defeating the point of the budget."""
+
+    def slow_run_checks():
+        time.sleep(1.5)
+        return []
+
+    mod = type(sys)("fake_slow_module")
+    mod.run_checks = slow_run_checks
+    monkeypatch.setitem(sys.modules, "fake_slow_module", mod)
+
+    start = time.monotonic()
+    result = scanner._run_module_with_timeout("slow", "fake_slow_module", 0.1)
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 1.0  # must return close to the 0.1s budget, not wait out the 1.5s worker
+    assert result[0]["status"] == STATUS_SKIPPED
+    assert "timed out after 0.1 s" in result[0]["current_value"]
+
+
 def test_stable_order(monkeypatch):
     """Results must preserve module order, then check id order."""
     results_network = [

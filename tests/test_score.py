@@ -30,6 +30,23 @@ def test_all_pass_score_100():
     assert "not_scanned" not in result
 
 
+def test_one_pass_and_99_skipped_is_flagged_incomplete():
+    """Regression (SW-18/R11): a score of 100 from one PASS and ninety-nine SKIPPED checks is
+    mathematically consistent with the formula, but must not be presented as a thorough evaluation."""
+    checks = [_check(STATUS_PASS, "P1")] + [_check(STATUS_SKIPPED, f"S{i}") for i in range(99)]
+    result = compute_score(checks)
+    assert result["score"] == 100
+    assert result["coverage"] == 1
+    assert result["incomplete"] is True
+
+
+def test_full_coverage_is_not_flagged_incomplete():
+    checks = [_check(STATUS_PASS, "P1"), _check(STATUS_WARNING, "W1")]
+    result = compute_score(checks)
+    assert result["coverage"] == 100
+    assert "incomplete" not in result
+
+
 def test_all_warning_score_50():
     checks = [_check(STATUS_WARNING, "W1"), _check(STATUS_WARNING, "W2")]
     result = compute_score(checks)

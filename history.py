@@ -123,15 +123,25 @@ def diff_scans(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
       - changed: list of dicts with check_id, old_status, new_status
       - score_delta: new score total minus old score total
     """
-    old_checks = {c["id"]: c for c in old.get("checks", [])}
-    new_checks = {c["id"]: c for c in new.get("checks", [])}
+
+    # A rule ID alone is not a stable identity: the same check (e.g. TLS-001) runs once per asset, so two
+    # checks for different hosts/ports share an ID and would collide into one dict entry, silently
+    # dropping whichever one lost the collision -- along with any status transition it had. The title
+    # always embeds the specific asset (host, port, path...), so pairing it with the ID disambiguates
+    # instances without requiring every check module to grow a dedicated identity field.
+    def _instance_key(c: Dict[str, Any]) -> tuple:
+        return (c["id"], c.get("title", ""))
+
+    old_checks = {_instance_key(c): c for c in old.get("checks", [])}
+    new_checks = {_instance_key(c): c for c in new.get("checks", [])}
 
     new_findings: List[str] = []
     resolved: List[str] = []
     changed: List[Dict[str, str]] = []
 
-    for cid, nc in new_checks.items():
-        oc = old_checks.get(cid)
+    for key, nc in new_checks.items():
+        cid = nc["id"]
+        oc = old_checks.get(key)
         if oc is None:
             new_findings.append(cid)
         else:
@@ -142,10 +152,10 @@ def diff_scans(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
                 elif nc["status"] == "SKIPPED" and oc["status"] != "SKIPPED":
                     resolved.append(cid)
 
-    for cid, oc in old_checks.items():
-        if cid not in new_checks:
+    for key, oc in old_checks.items():
+        if key not in new_checks:
             if oc["status"] != "SKIPPED":
-                resolved.append(cid)
+                resolved.append(oc["id"])
 
     old_score = scan_score(old) or 0
     new_score = scan_score(new) or 0
@@ -172,7 +182,10 @@ def _prune(d: str) -> None:
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                entries.append((data.get("timestamp", ""), path))
+                # Scan results store "finished"/"started", not "timestamp" (only list_scans()'s own
+                # summary dicts do) -- using the raw key here always read "", which made retention order
+                # effectively directory-listing order instead of chronological.
+                entries.append((scan_timestamp(data), path))
             except Exception:
                 entries.append(("", path))
         entries.sort(key=lambda x: x[0], reverse=True)

@@ -16,6 +16,10 @@ from common import (
 
 logger = logging.getLogger(__name__)
 
+#: below this percentage of checks actually assessed (vs. skipped/excluded), a score is flagged
+#: incomplete rather than presented as if it reflects a thorough evaluation.
+MIN_COVERAGE_FOR_COMPLETE = 50
+
 MODULES = [
     ("network", "checks_network"),
     ("ssh", "checks_ssh"),
@@ -72,10 +76,10 @@ def _run_module_with_timeout(category: str, module_name: str, timeout: float) ->
     Returns the list of check dicts, or a single SKIPPED check if the timeout
     is exceeded or an unexpected error occurs.
     """
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(_run_module, category, module_name)
-            return future.result(timeout=timeout)
+        future = executor.submit(_run_module, category, module_name)
+        return future.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
         logger.warning("Module %s timed out after %.1fs", module_name, timeout)
         return [
@@ -103,6 +107,13 @@ def _run_module_with_timeout(category: str, module_name: str, timeout: float) ->
                 reason=reason,
             )
         ]
+    finally:
+        # Never wait for the worker thread here: a plain Python thread can't be force-killed, and the
+        # default blocking shutdown (used implicitly when the executor is a context manager) would make
+        # this function wait for the stuck/slow module to actually finish regardless of the timeout just
+        # enforced above -- turning "timed out after 0.1s" into "returned after however long the real
+        # work took". The thread is simply abandoned to finish (or hang) on its own.
+        executor.shutdown(wait=False)
 
 
 def compute_score(checks: List[dict]) -> dict:
@@ -118,6 +129,12 @@ def compute_score(checks: List[dict]) -> dict:
 
     excluded = counts[STATUS_SKIPPED] + counts[STATUS_INFO]
     denom = counts[STATUS_PASS] + counts[STATUS_WARNING] + counts[STATUS_CRITICAL]
+    total = len(checks)
+
+    # What fraction of all returned checks were actually assessed (not skipped/excluded). A score can be
+    # a flawless 100% from a single PASS out of a hundred SKIPPED checks; coverage is what catches that --
+    # the score alone must never be read as proof the host was thoroughly evaluated.
+    coverage = round(100 * denom / total) if total else 0
 
     not_scanned = denom == 0
     if not_scanned:
@@ -127,15 +144,22 @@ def compute_score(checks: List[dict]) -> dict:
         score = round(100 * (counts[STATUS_PASS] + 0.5 * counts[STATUS_WARNING]) / denom)
         formula = f"100 * ({counts[STATUS_PASS]} PASS + 0.5 * {counts[STATUS_WARNING]} WARNING) / {denom} = {score}%"
 
+    incomplete = not not_scanned and coverage < MIN_COVERAGE_FOR_COMPLETE
+    if incomplete:
+        formula += f" (INCOMPLETE: only {coverage}% of checks were assessed, {excluded} excluded)"
+
     result = {
         "score": score,
         "counts": counts,
         "excluded": excluded,
+        "coverage": coverage,
         "formula": formula,
         "weights": {"PASS": 1.0, "WARNING": 0.5, "CRITICAL": 0.0, "INFO": "excluded", "SKIPPED": "excluded"},  # nosec B105
     }
     if not_scanned:
         result["not_scanned"] = True
+    elif incomplete:
+        result["incomplete"] = True
     return result
 
 
@@ -182,16 +206,20 @@ def _build_result(start_iso, checks):
             c["fix_state"] = "none"
     apply_accepted_risks(checks)
     score_info = compute_score(checks)
-    return {
+    result = {
         "started": start_iso,
         "finished": datetime.now(timezone.utc).isoformat(),
         "score": score_info["score"],
         "counts": score_info["counts"],
         "excluded": score_info["excluded"],
+        "coverage": score_info["coverage"],
         "formula": score_info["formula"],
         "weights": score_info["weights"],
         "checks": checks,
     }
+    if score_info.get("incomplete"):
+        result["incomplete"] = True
+    return result
 
 
 def run_full_scan(progress_cb=None):

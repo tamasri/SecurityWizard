@@ -94,12 +94,14 @@ class Config:
             if risk.expires:
                 try:
                     exp_date = datetime.strptime(risk.expires, "%Y-%m-%d").date()
-                    if date.today() > exp_date:
-                        continue
                 except ValueError:
+                    # Fail closed: a waiver with an expiry we can't parse must not become a permanent one.
                     logger.warning(
-                        "Invalid expires date '%s' for risk %s, treating as no expiry", risk.expires, check_id
+                        "Invalid expires date '%s' for risk %s; risk is not accepted", risk.expires, check_id
                     )
+                    continue
+                if date.today() > exp_date:
+                    continue
             return risk
         return None
 
@@ -107,8 +109,12 @@ class Config:
         for entry in self.listeners:
             if entry.port != port:
                 continue
-            if entry.process is not None and process is not None and entry.process != process:
-                continue
+            if entry.process is not None:
+                # A named exception requires a positive match: an unknown/absent observed process (None)
+                # must never satisfy it, or losing the ability to identify a listener's process would
+                # silently widen every process-scoped allowlist entry into an unscoped one.
+                if process is None or entry.process != process:
+                    continue
             return entry
         return None
 
@@ -128,8 +134,11 @@ class Config:
         for entry in self.docker_public_ports:
             if entry.port != port:
                 continue
-            if entry.container is not None and container is not None and entry.container != container:
-                continue
+            if entry.container is not None:
+                # Same rationale as allowed_listener(): an unidentified container must never satisfy a
+                # named exception.
+                if container is None or entry.container != container:
+                    continue
             return entry
         return None
 

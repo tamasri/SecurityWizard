@@ -92,6 +92,20 @@ def test_list_scans_sorted_newest_first(hist_dir):
     assert scans[2]["scan_id"] == ids[0]
 
 
+def test_prune_keeps_the_newest_scan_by_finished_not_a_missing_timestamp_key(hist_dir, monkeypatch):
+    """Regression (SW-19/R20): real scan results store "finished"/"started", not "timestamp" --
+    _prune() read the wrong key, always got "", and fell back to directory-listing order. With retention
+    forced down to 1, the chronologically newest scan must survive regardless of listdir() order."""
+    monkeypatch.setattr(history, "HISTORY_KEEP", 1)
+    old_id, new_id = str(uuid.uuid4()), str(uuid.uuid4())
+    old_result = {"scan_id": old_id, "started": "2024-01-01T00:00:00+00:00", "finished": "2024-01-01T00:00:05+00:00"}
+    new_result = {"scan_id": new_id, "started": "2024-06-01T00:00:00+00:00", "finished": "2024-06-01T00:00:05+00:00"}
+    history.save_scan(new_result)  # written first, so a listdir()-order bug would keep this one
+    history.save_scan(old_result)
+    remaining = [f[:-5] for f in os.listdir(hist_dir) if f.endswith(".json")]
+    assert remaining == [new_id]
+
+
 def test_load_scan_found(hist_dir):
     sid = str(uuid.uuid4())
     result = _make_result(sid, "2024-01-01T00:00:00+00:00", [_check("c1", "PASS")])
@@ -108,6 +122,30 @@ def test_load_scan_not_found(hist_dir):
 
 def test_load_scan_invalid_id(hist_dir):
     assert history.load_scan("bad-id") is None
+
+
+def test_diff_scans_does_not_collide_same_rule_id_on_different_assets():
+    """Regression (SW-19/R10): two checks sharing a rule ID for different assets (e.g. TLS-001 for two
+    different hosts, distinguished only by title) must not collide into one entry -- or whichever one
+    loses the collision has its own status transition silently dropped."""
+    old = _make_result(
+        "old",
+        "2024-01-01T00:00:00+00:00",
+        [
+            _check("TLS-001", "CRITICAL", title="host-a.example.com:443 certificate"),
+            _check("TLS-001", "PASS", title="host-b.example.com:443 certificate"),
+        ],
+    )
+    new = _make_result(
+        "new",
+        "2024-01-02T00:00:00+00:00",
+        [
+            _check("TLS-001", "PASS", title="host-a.example.com:443 certificate"),
+            _check("TLS-001", "PASS", title="host-b.example.com:443 certificate"),
+        ],
+    )
+    diff = history.diff_scans(old, new)
+    assert diff["changed"] == [{"check_id": "TLS-001", "old_status": "CRITICAL", "new_status": "PASS"}]
 
 
 def test_diff_scans_new_findings():

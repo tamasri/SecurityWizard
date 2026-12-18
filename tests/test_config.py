@@ -212,7 +212,9 @@ listeners = [
     config = load_config(str(config_file))
     assert config.allowed_listener(80, "traefik") is not None
     assert config.allowed_listener(80, "nginx") is None
-    assert config.allowed_listener(80) is not None
+    # Regression (SW-17/R09): a named exception requires a positive match. An unknown process (None,
+    # e.g. the real process couldn't be identified) must not satisfy an entry scoped to a specific one.
+    assert config.allowed_listener(80) is None
 
 
 def test_allowed_docker_sock(tmp_path):
@@ -245,6 +247,24 @@ docker_public_ports = [
     assert config.allowed_public_port(443) is not None
     assert config.allowed_public_port(443, "anything") is not None
     assert config.allowed_public_port(8080) is None
+    # Regression (SW-17/R09): same rationale as allowed_listener() above -- an unidentified container
+    # must not satisfy an entry scoped to a specific one.
+    assert config.allowed_public_port(80) is None
+
+
+def test_is_accepted_malformed_expiry_fails_closed(tmp_path):
+    """Regression (SW-17): a waiver with an expiry date that doesn't parse must not become a permanent
+    one -- it must not be accepted at all, same as an already-expired waiver."""
+    toml_content = """
+[[accepted_risk]]
+check_id = "test_check"
+reason = "Bad date"
+expires = "not-a-date"
+"""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(toml_content)
+    config = load_config(str(config_file))
+    assert config.is_accepted("test_check") is None
 
 
 def test_allowed_sudo_rule(tmp_path):

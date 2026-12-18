@@ -8,6 +8,7 @@ discarded unread.
 
 import logging
 import ssl
+import time
 from http.client import HTTPSConnection
 from typing import Callable, Dict, List, Optional
 
@@ -33,6 +34,9 @@ INFO_ONLY_HEADERS = {"referrer-policy"}
 #: recommended minimum Strict-Transport-Security max-age, in seconds (180 days).
 MIN_HSTS_MAX_AGE = 15552000
 
+#: upper bound on how much of the response body we ever drain, regardless of Content-Length.
+MAX_DRAIN_BYTES = 65536
+
 FetchFn = Callable[[str, int, float], Dict[str, str]]
 
 
@@ -42,15 +46,23 @@ def configured_domains() -> List[str]:
 
 
 def _fetch_headers(host: str, port: int = 443, timeout: float = 5.0) -> Dict[str, str]:
-    """Real network call: one HTTPS GET of '/'. The body is never read into memory beyond draining the
-    socket so the connection can close cleanly; it is never inspected."""
+    """Real network call: one HTTPS GET of '/'. The body is drained only up to MAX_DRAIN_BYTES and only
+    for up to `timeout` more seconds, so it can close cleanly without ever buffering a large or slowly
+    streamed response; its contents are never inspected."""
     ctx = ssl.create_default_context()
     conn = HTTPSConnection(host, port, timeout=timeout, context=ctx)
     try:
         conn.request("GET", "/", headers={"User-Agent": "SecurityWizard-header-check", "Accept": "*/*"})
         resp = conn.getresponse()
-        resp.read()
-        return {key.lower(): value for key, value in resp.getheaders()}
+        headers = {key.lower(): value for key, value in resp.getheaders()}
+        deadline = time.monotonic() + timeout
+        drained = 0
+        while drained < MAX_DRAIN_BYTES and time.monotonic() < deadline:
+            chunk = resp.read(min(8192, MAX_DRAIN_BYTES - drained))
+            if not chunk:
+                break
+            drained += len(chunk)
+        return headers
     finally:
         conn.close()
 
@@ -90,12 +102,17 @@ def check_security_headers(host: str, fetch: Optional[FetchFn] = None) -> List[d
     # future caller) may return headers in whatever case the server sent them.
     headers = {key.lower(): value for key, value in raw_headers.items()}
 
+    # A header present but empty (e.g. "Content-Security-Policy:" with no value) provides none of the
+    # protection its presence would otherwise imply, so it must count the same as absent.
+    def _has_value(key: str) -> bool:
+        return bool(headers.get(key, "").strip())
+
     present: List[str] = []
     missing: List[str] = []
     for key, label in REQUIRED_HEADERS.items():
-        (present if key in headers else missing).append(label)
+        (present if _has_value(key) else missing).append(label)
     core_missing = [
-        label for key, label in REQUIRED_HEADERS.items() if key not in headers and key not in INFO_ONLY_HEADERS
+        label for key, label in REQUIRED_HEADERS.items() if not _has_value(key) and key not in INFO_ONLY_HEADERS
     ]
 
     if not core_missing:
@@ -120,12 +137,12 @@ def check_security_headers(host: str, fetch: Optional[FetchFn] = None) -> List[d
             recommended_value="Set Content-Security-Policy, Strict-Transport-Security, X-Frame-Options, "
             "X-Content-Type-Options and Referrer-Policy",
             details=[
-                f"{label}: {'present' if key in headers else 'MISSING'}" for key, label in REQUIRED_HEADERS.items()
+                f"{label}: {'present' if _has_value(key) else 'MISSING'}" for key, label in REQUIRED_HEADERS.items()
             ],
         )
     ]
 
-    if "strict-transport-security" in headers:
+    if _has_value("strict-transport-security"):
         hsts_value = headers["strict-transport-security"]
         max_age = _parse_hsts_max_age(hsts_value)
         hsts_title = f"{host}: Strict-Transport-Security max-age"
