@@ -176,6 +176,64 @@ def test_iptables_accept_no_final_reject(monkeypatch):
     assert result["status"] == STATUS_WARNING
 
 
+def test_iptables_scoped_drop_then_unconditional_accept_is_not_a_final_drop(monkeypatch):
+    """Regression (SW-14/R17): a DROP scoped to one source does not make a later, unconditional ACCEPT
+    dead code -- the unconditional rule is what actually governs unmatched traffic, so this chain must not
+    be scored as if it ends in a final DROP/REJECT."""
+    iptables_output = """-P INPUT ACCEPT
+-A INPUT -s 10.0.0.9/32 -j DROP
+-A INPUT -j ACCEPT"""
+    _mock_run_cmd(
+        monkeypatch,
+        {
+            "nft list ruleset": (127, "", "not found"),
+            "ufw status verbose": (127, "", "not found"),
+            "firewall-cmd --state": (127, "", "not found"),
+            "iptables --version": (0, "iptables v1.8.7 (legacy)", ""),
+            "iptables -S INPUT": (0, iptables_output, ""),
+        },
+    )
+    info = detect_firewall()
+    assert info.default_policy == "ACCEPT"
+    assert info.final_rule == "ACCEPT"
+
+    result = evaluate_firewall(info)
+    assert result["status"] != STATUS_PASS
+
+
+def test_nft_scoped_drop_then_unconditional_accept_is_not_a_final_drop(monkeypatch):
+    """Same as above, nft syntax."""
+    nft_output = """table inet filter {
+    chain input {
+        type filter hook input priority 0; policy accept;
+        ip saddr 10.0.0.9 drop
+        accept
+    }
+}"""
+    result = _parse_nft_input(nft_output)
+    assert result["policy"] == "ACCEPT"
+    assert result["final_rule"] == "ACCEPT"
+
+
+def test_nft_input_parsing_ignores_other_chains_in_the_ruleset(monkeypatch):
+    """Regression (SW-14/R17): `nft list ruleset` dumps every table and chain; a forward chain's policy
+    or rules must never be attributed to the input chain."""
+    nft_output = """table inet filter {
+    chain input {
+        type filter hook input priority 0; policy accept;
+        tcp dport 22 accept
+    }
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+        drop
+    }
+}"""
+    result = _parse_nft_input(nft_output)
+    assert result["policy"] == "ACCEPT"
+    assert result["final_rule"] == ""
+    assert 22 in result["allowed_ports"]
+
+
 def test_parse_iptables_input():
     """Unit test for _parse_iptables_input with sample output."""
     output = """-P INPUT DROP

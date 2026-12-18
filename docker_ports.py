@@ -16,7 +16,7 @@ The function:
 import json
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from common import STATUS_CRITICAL, STATUS_PASS, STATUS_SKIPPED, STATUS_WARNING, run_cmd
 from config import get_config
@@ -30,15 +30,19 @@ def _is_docker_installed() -> bool:
     return rc == 0
 
 
-def _get_published_ports() -> List[Dict[str, Any]]:
-    """Return a list of dicts describing each published port on 0.0.0.0 or ::.
+def _get_published_ports() -> Optional[List[Dict[str, Any]]]:
+    """Return a list of dicts describing each published port on 0.0.0.0 or ::, or None if the container
+    inventory could not be retrieved at all (permission denied, daemon unreachable, etc).
+
+    None is deliberately distinct from an empty list: a query failure must never be read as "there are no
+    public ports", or a permission problem would silently score the same as a verified-safe host.
 
     Each dict has keys: container, host_ip, host_port, container_port, protocol.
     """
     rc, out, err = run_cmd(["docker", "ps", "--format", "{{json .}}"])
     if rc != 0:
         logger.warning("docker ps failed: %s", err.strip())
-        return []
+        return None
 
     ports: List[Dict[str, Any]] = []
     for line in out.splitlines():
@@ -340,6 +344,17 @@ def assess_docker_ports() -> Dict[str, Any]:
 
     # Get published ports
     ports = _get_published_ports()
+
+    if ports is None:
+        # Docker is installed but its container inventory could not be read (permission denied, daemon
+        # unreachable, malformed output). This is not evidence of safety: it must never be reported the
+        # same way as "queried successfully and found no public ports".
+        return {
+            "status": STATUS_WARNING,
+            "current_value": "Docker is installed but its container inventory could not be read.",
+            "recommended": "Ensure this process can query the Docker daemon (e.g. docker group membership) and retry.",
+            "details": ["`docker ps` failed or returned unreadable output; port exposure could not be verified."],
+        }
 
     # Only consider ports bound to 0.0.0.0 or ::
     public_ports = [p for p in ports if p["host_ip"] in ("0.0.0.0", "::", "*")]

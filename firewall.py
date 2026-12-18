@@ -49,6 +49,20 @@ def _detect_iptables_version() -> str:
     return ""
 
 
+def _unconditional_jump(line: str, chain: str) -> str:
+    """Return the jump target if *line* is an unconditional rule for *chain* -- a plain "-A <chain> -j
+    <TARGET>" with no other match criteria -- else "".
+
+    Only an unconditional rule determines what happens to traffic that reaches it: a rule scoped to a
+    specific source, port, or state (e.g. "-s 1.2.3.4 -j DROP") only ever affects the subset of traffic it
+    matches, and must never be read as the chain's actual final/default behavior for everything else.
+    """
+    # REJECT may carry a trailing --reject-with <type>: that customizes the ICMP/TCP response, not a
+    # match condition, so it doesn't narrow which traffic the rule applies to.
+    m = re.match(r"^-A\s+" + re.escape(chain) + r"\s+-j\s+(ACCEPT|DROP|REJECT)(?:\s+--reject-with\s+\S+)?$", line)
+    return m.group(1) if m else ""
+
+
 def _parse_iptables_input(output: str) -> Dict[str, Any]:
     """Parse `iptables -S INPUT` output.
 
@@ -72,11 +86,11 @@ def _parse_iptables_input(output: str) -> Dict[str, Any]:
             # Check for established/related
             if "ESTABLISHED,RELATED" in line or "state" in line and "RELATED" in line:
                 accepts_established = True
-            # Check for REJECT or DROP as final rule
-            if "REJECT" in line:
-                final_rule = "REJECT"
-            elif "DROP" in line:
-                final_rule = "DROP"
+            # Only an unconditional rule can determine the chain's final behavior; a later one in chain
+            # order overrides an earlier one, exactly like the kernel's own rule-by-rule evaluation.
+            target = _unconditional_jump(line, "INPUT")
+            if target:
+                final_rule = target
             # Extract allowed ports
             port_match = re.search(r"-dport\s+(\d+)", line)
             if port_match:
@@ -97,8 +111,20 @@ def _parse_iptables_input(output: str) -> Dict[str, Any]:
     }
 
 
+def _unconditional_nft_verdict(line: str) -> str:
+    """Return the verdict if *line* is an unconditional nft rule (just the bare verdict, with an optional
+    counter), else "". Same rationale as _unconditional_jump(): a scoped rule like "ip saddr 1.2.3.4 drop"
+    must not be read as the chain's final behavior."""
+    m = re.match(r"^(?:counter(?:\s+packets\s+\d+\s+bytes\s+\d+)?\s+)?(accept|drop|reject)$", line, re.IGNORECASE)
+    return m.group(1).upper() if m else ""
+
+
 def _parse_nft_input(output: str) -> Dict[str, Any]:
-    """Parse `nft list chain inet filter input` output.
+    """Parse the input (hook "input") base chain out of `nft list ruleset` output.
+
+    The ruleset dump includes every table and chain, not just the one we care about; this tracks brace
+    depth to read only the lines belonging to the base chain hooked to "input" (whatever its own name is),
+    so another chain's policy or rules (e.g. "forward") is never attributed to it.
 
     Returns a dict with keys: policy, final_rule, accepts_established, allowed_ports.
     """
@@ -107,28 +133,39 @@ def _parse_nft_input(output: str) -> Dict[str, Any]:
     accepts_established = False
     allowed_ports: List[int] = []
 
-    lines = output.splitlines()
-    for line in lines:
-        line = line.strip()
+    depth = 0
+    in_input_chain = False
+    input_chain_depth = 0
+
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
         if not line:
             continue
-        # Check for policy declaration
-        if "policy" in line:
-            policy_match = re.search(r"policy\s+(\w+)", line)
-            if policy_match:
-                policy = policy_match.group(1).upper()
-        # Check for established/related
+        opens = line.count("{")
+        closes = line.count("}")
+
+        if not in_input_chain:
+            if re.search(r"\bhook\s+input\b", line):
+                in_input_chain = True
+                input_chain_depth = depth
+                policy_match = re.search(r"policy\s+(\w+)", line)
+                if policy_match:
+                    policy = policy_match.group(1).upper()
+            depth += opens - closes
+            continue
+
         if "ct state established,related" in line or "ct state related,established" in line:
             accepts_established = True
-        # Check for explicit drop/reject rules (not the policy declaration)
-        if re.search(r"\bdrop\b", line) and "policy" not in line:
-            final_rule = "DROP"
-        elif re.search(r"\breject\b", line) and "policy" not in line:
-            final_rule = "REJECT"
-        # Extract ports
+        target = _unconditional_nft_verdict(line)
+        if target:
+            final_rule = target
         port_match = re.search(r"dport\s+(\d+)", line)
         if port_match:
             allowed_ports.append(int(port_match.group(1)))
+
+        depth += opens - closes
+        if depth < input_chain_depth:
+            in_input_chain = False
 
     return {
         "policy": policy,

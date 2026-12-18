@@ -4,7 +4,7 @@ import json
 from typing import Any, Dict, List
 from unittest.mock import MagicMock, patch
 
-from common import STATUS_CRITICAL, STATUS_PASS, STATUS_SKIPPED
+from common import STATUS_CRITICAL, STATUS_PASS, STATUS_SKIPPED, STATUS_WARNING
 from docker_ports import assess_docker_ports
 
 
@@ -86,6 +86,21 @@ def test_no_published_ports():
         result = assess_docker_ports()
         assert result["status"] == STATUS_PASS
         assert "No Docker published ports" in result["current_value"]
+
+
+def test_inventory_permission_denied_is_not_a_pass():
+    """Regression (SW-14/R18): `docker ps` failing (e.g. permission denied) must never be read as "no
+    public ports" -- that would score a host whose inventory we simply couldn't check the same as one
+    verified to have none exposed."""
+    with patch("docker_ports.run_cmd") as mock_run:
+        mock_run.side_effect = [
+            (0, "Docker version 24.0.0", ""),  # docker --version
+            (1, "", "Got permission denied while trying to connect to the Docker daemon socket"),  # docker ps
+        ]
+        result = assess_docker_ports()
+        assert result["status"] == STATUS_WARNING
+        assert result["status"] != STATUS_PASS
+        assert "could not be read" in result["current_value"]
 
 
 def test_protected_host_iptables():
