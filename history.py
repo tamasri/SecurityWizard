@@ -4,7 +4,10 @@ import json
 import logging
 import os
 import re
+import tempfile
 from typing import Any, Dict, List, Optional
+
+import common
 
 logger = logging.getLogger("securitywizard")
 
@@ -12,9 +15,12 @@ SCAN_ID_RE = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0
 HISTORY_KEEP = 50
 
 
+def _backup_dir() -> str:
+    return os.environ.get("SECURITYWIZARD_BACKUP_DIR", "/var/backups/securitywizard")
+
+
 def _history_dir() -> str:
-    backup_dir = os.environ.get("SECURITYWIZARD_BACKUP_DIR", "/var/backups/securitywizard")
-    return os.path.join(backup_dir, "history")
+    return os.path.join(_backup_dir(), "history")
 
 
 def scan_score(scan: Dict[str, Any]) -> Optional[float]:
@@ -39,10 +45,25 @@ def save_scan(result: Dict[str, Any]) -> str:
     if not SCAN_ID_RE.match(scan_id):
         raise ValueError(f"Invalid scan_id: {scan_id!r}")
     d = _history_dir()
-    os.makedirs(d, exist_ok=True)
+    # makedirs() only applies the requested mode to the leaf directory, not to a parent it also had to
+    # create -- tighten the backup root explicitly too, in case this is the first thing to ever touch it.
+    common.ensure_private_dir(_backup_dir())
+    common.ensure_private_dir(d)
     path = os.path.join(d, f"{scan_id}.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2, ensure_ascii=False)
+    # A scan result can include system details worth keeping private; write it with owner-only
+    # permissions (mkstemp already defaults to 0600) instead of the default open()'s umask-dependent mode.
+    fd, tmp = tempfile.mkstemp(prefix=".sw-", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(result, f, indent=2, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     _prune(d)
     return scan_id
 

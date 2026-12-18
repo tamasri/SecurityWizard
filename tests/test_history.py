@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import sys
 import uuid
 from typing import Any, Dict
@@ -9,6 +10,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import history
+
+POSIX_MODES = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 
 
 def _make_result(scan_id: str, timestamp: str, checks: list, score_total: int = 80) -> Dict[str, Any]:
@@ -56,6 +59,20 @@ def test_save_scan_creates_file(hist_dir):
     with open(path, "r", encoding="utf-8") as f:
         loaded = json.load(f)
     assert loaded["scan_id"] == sid
+
+
+@POSIX_MODES
+def test_save_scan_is_private_under_a_permissive_umask(hist_dir):
+    """Regression (SW-09): with the common umask 022, the history directory and each scan file used to end
+    up 0755/0644 -- world-readable/listable -- rather than owner-only."""
+    old_umask = os.umask(0o022)
+    try:
+        sid = str(uuid.uuid4())
+        history.save_scan(_make_result(sid, "2024-01-01T00:00:00+00:00", []))
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(hist_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE((hist_dir / f"{sid}.json").stat().st_mode) == 0o600
 
 
 def test_save_scan_invalid_id_raises(hist_dir):

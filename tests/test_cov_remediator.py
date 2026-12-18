@@ -128,6 +128,22 @@ def test_file_snapshot_missing_file_returns_none(env):
     assert remediator._file_snapshot(str(env / "missing.conf"), str(env / "snap")) is None
 
 
+def test_file_snapshot_backup_directory_is_private_under_a_permissive_umask(env):
+    """Regression (SW-09): a backup copy can hold sensitive file content (e.g. a password-hash file); its
+    directory was created via plain os.makedirs with no enforced mode, so under the common umask 022 it
+    ended up world-readable/listable (0755) rather than owner-only."""
+    source = env / "etc" / "shadow"
+    source.parent.mkdir()
+    source.write_text("root:$6$hash:...\n", encoding="utf-8")
+    old_umask = os.umask(0o022)
+    try:
+        entry = remediator._file_snapshot(str(source), str(env / "snap"))
+    finally:
+        os.umask(old_umask)
+    backup_dir = os.path.dirname(entry["backup_file"])
+    assert stat.S_IMODE(os.stat(backup_dir).st_mode) == 0o700
+
+
 def test_file_snapshot_copies_the_file(env):
     source = env / "etc" / "app.conf"
     source.parent.mkdir()
@@ -375,6 +391,22 @@ def test_apply_writes_files_runs_commands_and_records_a_snapshot(env, monkeypatc
     assert [f["existed"] for f in manifest["files"]] == [True, False, True]
     assert manifest["remediation_id"] == "fix_apply" and manifest["inverse_commands"] == [["reload", "app"]]
     assert security.validate_snapshot_id(result["snapshot_id"])
+
+
+def test_apply_creates_a_private_backup_root_and_snapshot_dir_under_a_permissive_umask(env, monkeypatch):
+    """Regression (SW-09): the backup root and each snapshot directory were created via plain os.makedirs
+    with no enforced mode, so a first-ever run under the common umask 022 left them world-readable/listable
+    (0755) rather than owner-only -- exactly the "foreground/custom-path deployment" scenario the backup
+    root's installer-time chmod 700 does not cover."""
+    _register(monkeypatch, "fix_private", {"commands": [["noop"]]})
+    old_umask = os.umask(0o022)
+    try:
+        result = remediator.apply("fix_private", confirm=True, runner=Runner())
+    finally:
+        os.umask(old_umask)
+    assert result["ok"] is True
+    assert stat.S_IMODE((env / "backups").stat().st_mode) == 0o700
+    assert stat.S_IMODE((env / "backups" / result["snapshot_id"]).stat().st_mode) == 0o700
 
 
 def test_apply_handles_perm_change_of_a_missing_file_in_the_manifest(env, monkeypatch):

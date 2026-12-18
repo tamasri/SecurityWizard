@@ -1,11 +1,18 @@
 """deadman: daemon timers, merged state, and recovery after a restart (reverting overdue changes)."""
 
 import json
+import os
+import stat
+import sys
 import threading
 import time
 
+import pytest
+
 import deadman
 import remediator
+
+POSIX_MODES = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 
 
 class FakeTimer:
@@ -26,6 +33,20 @@ def _state(tmp_path):
 def test_default_timer_is_a_daemon_thread():
     timer = deadman._default_timer_factory(60, lambda: None)
     assert isinstance(timer, threading.Timer) and timer.daemon is True  # never blocks the server's shutdown
+
+
+@POSIX_MODES
+def test_backup_dir_is_private_under_a_permissive_umask(tmp_path):
+    """Regression (SW-09): deadman.json can reveal a pending, unconfirmed remediation; its directory was
+    created via plain os.makedirs with no enforced mode, so under the common umask 022 it ended up
+    world-readable/listable (0755) rather than owner-only."""
+    old_umask = os.umask(0o022)
+    try:
+        deadman.arm("DM-perm", lambda: None, 5, str(tmp_path), timer_factory=FakeTimer, info={})
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
+    deadman.confirm("DM-perm", str(tmp_path))
 
 
 def test_state_is_merged_not_overwritten(tmp_path):

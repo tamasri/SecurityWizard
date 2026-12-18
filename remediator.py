@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import common
 import deadman
 import security
 
@@ -84,7 +85,11 @@ def _file_snapshot(path, snap_dir):
     dest = os.path.join(snap_dir, rel)
     d = os.path.dirname(dest)
     if d:
-        os.makedirs(d, exist_ok=True)
+        # This mirrors the backed-up file's own path *inside our private snapshot tree*, which can hold a
+        # copy of sensitive content (e.g. a password-hash file) -- unlike _atomic_write's makedirs, which
+        # creates directories at the real, shared system path a file_changes entry targets and must never be
+        # touched, this directory is entirely ours and must stay owner-only.
+        common.ensure_private_dir(d)
     shutil.copy2(path, dest)
     if _is_root():
         try:
@@ -315,7 +320,11 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
         run = runner or _run_cmd
         with _lock:
             snap_dir = os.path.join(_bdir(), _snap_id(remediation_id))
-            os.makedirs(snap_dir, exist_ok=True)
+            # Tighten the backup root too: makedirs() only applies the requested mode to the leaf directory
+            # it creates, not to a parent it also had to create, and this may be the first thing to ever
+            # touch it (e.g. a foreground or custom-path run that skipped the installer).
+            common.ensure_private_dir(_bdir())
+            common.ensure_private_dir(snap_dir)
             manifest = {
                 "snapshot_id": os.path.basename(snap_dir),
                 "created": _now_iso(),

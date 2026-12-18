@@ -7,6 +7,8 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
+import common
+
 logger = logging.getLogger("securitywizard")
 
 # Remediation ids are lowercase snake_case names of registered actions (e.g. ssh_permit_root_login).
@@ -51,10 +53,18 @@ def init() -> None:
         ALLOWED_HOSTS = []
 
     # Set audit log path
-    _audit_log_path = os.environ.get(
-        "SECURITYWIZARD_AUDIT_LOG",
-        os.path.join(os.environ.get("SECURITYWIZARD_BACKUP_DIR", "/var/backups/securitywizard"), "audit.log"),
-    )
+    backup_dir = os.environ.get("SECURITYWIZARD_BACKUP_DIR", "/var/backups/securitywizard")
+    _audit_log_path = os.environ.get("SECURITYWIZARD_AUDIT_LOG", os.path.join(backup_dir, "audit.log"))
+
+    # The audit log can hold client IPs, remediation IDs and failure details; make sure its directory is
+    # private before anything is ever written to it, rather than trusting that some other startup path
+    # (e.g. the installer, or a prior remediation snapshot) already created it that way -- a foreground or
+    # custom-path run may be the first thing to ever touch this directory.
+    try:
+        common.ensure_private_dir(backup_dir)
+        common.ensure_private_dir(os.path.dirname(_audit_log_path) or ".")
+    except OSError as exc:
+        logger.warning("Failed to prepare a private directory for the audit log: %s", exc)
 
     logger.info("Security module initialized. Allowed hosts: %s", ALLOWED_HOSTS)
 
@@ -169,7 +179,7 @@ def audit_log(
 
     try:
         with _audit_log_lock:
-            with open(_audit_log_path, "a", encoding="utf-8") as f:
+            with common.open_private_append(_audit_log_path) as f:
                 f.write(json.dumps(entry) + "\n")
     except Exception as exc:
         logger.error("Failed to write audit log: %s", exc)

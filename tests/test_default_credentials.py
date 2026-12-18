@@ -51,6 +51,27 @@ def test_first_start_generates_simple_random_credentials(locked, tmp_path):
         assert ((tmp_path / "data" / auth.INITIAL_CREDENTIALS_FILE).stat().st_mode & 0o777) == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_data_directory_is_private_under_a_permissive_umask(tmp_path, monkeypatch):
+    """Regression (SW-09): the data directory was created via plain os.makedirs with no enforced mode, so
+    under the common umask 022 it ended up 0755 -- world-readable/listable -- even though the credential
+    file itself inside it was already correctly 0600."""
+    old_umask = os.umask(0o022)
+    try:
+        monkeypatch.setenv("SECURITYWIZARD_AUTH", "1")
+        for name in ("SECURITYWIZARD_PASSWORD_HASH", "SECURITYWIZARD_PASSWORD_FILE", "SECURITYWIZARD_TOKEN"):
+            monkeypatch.delenv(name, raising=False)
+        auth.reset_for_tests()
+        for bucket in security._rate_limits.values():
+            bucket.clear()
+        with TestClient(main.app, base_url="http://127.0.0.1:8443"):
+            pass
+        auth.reset_for_tests()
+    finally:
+        os.umask(old_umask)
+    assert ((tmp_path / "data").stat().st_mode & 0o777) == 0o700
+
+
 def test_credentials_are_not_regenerated_on_restart(locked, tmp_path):
     first = _initial(tmp_path)
     auth.reset_for_tests()

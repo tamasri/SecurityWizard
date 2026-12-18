@@ -81,6 +81,36 @@ def run_cmd(args: List[str], timeout: float = 20.0) -> CmdResult:
         )
 
 
+def ensure_private_dir(path: str) -> None:
+    """Create *path* (and any missing parents) as an owner-only (0700) directory, tightening it if it
+    already existed with looser permissions.
+
+    Passing the mode directly to makedirs, rather than relying on the default open()/mkdir request being
+    narrowed by the umask, keeps a freshly created directory private regardless of the deployment's umask --
+    a permissive umask (e.g. 022, common on Linux) otherwise leaves it world-readable/listable. makedirs()
+    does not apply `mode` to a directory that already existed, so the explicit chmod below also upgrades one
+    left behind by an older, less careful run.
+    """
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+    except OSError as exc:
+        logger.warning("Failed to set private permissions on %s: %s", path, exc)
+
+
+def open_private_append(path: str):
+    """Open *path* for appending, creating it with owner-only (0600) permissions if it does not exist yet,
+    and tightening it if it already existed with looser permissions. See ensure_private_dir for why the
+    mode is passed directly to the creation call instead of relying on the umask."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        logger.warning("Failed to set private permissions on %s: %s", path, exc)
+    return open(path, "a", encoding="utf-8")
+
+
 def read_text(path: str, default: str = "") -> str:
     try:
         with open(path, "r", encoding="utf-8") as f:

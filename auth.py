@@ -26,6 +26,8 @@ from typing import Callable, Dict, Optional, Tuple
 
 from fastapi import HTTPException, Request
 
+import common
+
 logger = logging.getLogger("securitywizard")
 
 SESSION_COOKIE = "sw_session"
@@ -141,7 +143,11 @@ def _parse_allowed_hosts() -> list:
 def _write_private(path: str, text: str) -> None:
     """Atomically write ``text`` to ``path`` with owner-only permissions."""
     directory = os.path.dirname(path) or "."
-    os.makedirs(directory, exist_ok=True)
+    # Our backup root is always private, regardless of whether the data directory is nested under it (the
+    # default) or configured as its own separate path -- tightening it here too covers the default case's
+    # parent, which makedirs() below would otherwise create with a umask-dependent mode.
+    common.ensure_private_dir(os.environ.get("SECURITYWIZARD_BACKUP_DIR", "/var/backups/securitywizard"))
+    common.ensure_private_dir(directory)
     fd, tmp = tempfile.mkstemp(prefix=".sw-", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:

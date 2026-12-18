@@ -1,6 +1,9 @@
 import logging
 import os
+import stat
 import sys
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -8,12 +11,16 @@ from common import (
     STATUS_INFO,
     STATUS_PASS,
     STATUS_SKIPPED,
+    ensure_private_dir,
     is_root,
     make_check,
+    open_private_append,
     read_text,
     run_cmd,
     skipped_check,
 )
+
+POSIX_MODES = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 
 
 class TestCmdResult:
@@ -148,6 +155,62 @@ class TestReadText:
 class TestIsRoot:
     def test_is_root_returns_bool(self):
         assert isinstance(is_root(), bool)
+
+
+class TestEnsurePrivateDir:
+    """Regression (SW-09): a sensitive directory created under the default umask could end up
+    world-readable/listable (e.g. 0755 under the common umask 022); the mode must be enforced regardless."""
+
+    @POSIX_MODES
+    def test_a_freshly_created_directory_is_private_under_a_permissive_umask(self, tmp_path):
+        old_umask = os.umask(0o022)
+        try:
+            target = tmp_path / "new" / "nested"
+            ensure_private_dir(str(target))
+        finally:
+            os.umask(old_umask)
+        assert stat.S_IMODE(target.stat().st_mode) == 0o700
+
+    @POSIX_MODES
+    def test_a_preexisting_looser_directory_is_tightened(self, tmp_path):
+        target = tmp_path / "existing"
+        target.mkdir(mode=0o755)
+        os.chmod(target, 0o755)  # mkdir's mode is itself umask-narrowed; set it explicitly for the test
+        ensure_private_dir(str(target))
+        assert stat.S_IMODE(target.stat().st_mode) == 0o700
+
+    def test_is_idempotent_and_returns_none(self, tmp_path):
+        target = tmp_path / "dir"
+        ensure_private_dir(str(target))
+        ensure_private_dir(str(target))  # must not raise on the second call
+        assert target.is_dir()
+
+
+class TestOpenPrivateAppend:
+    """Regression (SW-09): the audit log was opened with plain open(path, "a"), whose default-created mode
+    (0o666 narrowed only by the umask) can leave it world-readable under a permissive umask."""
+
+    @POSIX_MODES
+    def test_a_freshly_created_file_is_private_under_a_permissive_umask(self, tmp_path):
+        target = tmp_path / "audit.log"
+        old_umask = os.umask(0o022)
+        try:
+            with open_private_append(str(target)) as f:
+                f.write("line1\n")
+        finally:
+            os.umask(old_umask)
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert target.read_text(encoding="utf-8") == "line1\n"
+
+    @POSIX_MODES
+    def test_a_preexisting_looser_file_is_tightened_and_appended_to(self, tmp_path):
+        target = tmp_path / "audit.log"
+        target.write_text("old\n", encoding="utf-8")
+        os.chmod(target, 0o644)
+        with open_private_append(str(target)) as f:
+            f.write("new\n")
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert target.read_text(encoding="utf-8") == "old\nnew\n"
 
 
 def test_cmd_result_supports_tuple_unpacking_and_attributes():

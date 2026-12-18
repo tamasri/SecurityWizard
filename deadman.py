@@ -16,6 +16,8 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
+import common
+
 logger = logging.getLogger("securitywizard")
 
 _lock = threading.Lock()
@@ -107,7 +109,7 @@ def _revert(token: str, revert_callable: Callable[[], None], backup_dir: str) ->
 
 def _persist(states: Dict[str, dict], backup_dir: str) -> None:
     path = _state_path(backup_dir)
-    os.makedirs(backup_dir, exist_ok=True)
+    common.ensure_private_dir(backup_dir)
     # Atomic replace: a crash mid-write must never leave deadman.json truncated or half-written, since
     # recover_pending() on the next startup trusts this file to find every change still awaiting confirmation.
     fd, tmp = tempfile.mkstemp(dir=backup_dir, prefix=".deadman-", suffix=".tmp")

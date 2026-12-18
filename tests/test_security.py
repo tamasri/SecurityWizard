@@ -1,8 +1,13 @@
 import json
+import os
+import stat
+import sys
 
 import pytest
 
 import security
+
+POSIX_MODES = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 
 
 @pytest.fixture(autouse=True)
@@ -137,6 +142,22 @@ def test_audit_log_filters_secrets(tmp_path):
     entry = json.loads(line)
     assert "password" not in entry
     assert entry["result"] == "success"
+
+
+@POSIX_MODES
+def test_audit_log_and_its_directory_are_private_under_a_permissive_umask(tmp_path):
+    """Regression (SW-09): the audit log's directory was never created with an enforced mode, and the file
+    was opened with plain open(path, "a") -- under the common umask 022 both ended up world-readable/listable
+    (0755/0644) rather than owner-only, and a foreground or custom-path run may be the first thing to ever
+    create that directory."""
+    old_umask = os.umask(0o022)
+    try:
+        security.init()  # re-run with the permissive umask active, as a foreground/custom-path start would
+        security.audit_log("login", "127.0.0.1", result="success")
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "audit.log").stat().st_mode) == 0o600
 
 
 def test_is_readoff_mode(monkeypatch):
