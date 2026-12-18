@@ -101,6 +101,25 @@ def _file_snapshot(path, snap_dir):
     }
 
 
+def _perm_snapshot(path):
+    """Like _file_snapshot, but for a permission-only change: records mode/uid/gid without copying the
+    file's content anywhere. A perm_change never touches content, so backing it up by copying the whole file
+    would needlessly duplicate what can be sensitive data (e.g. /etc/shadow's password hashes) into the
+    backup directory for no reason."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return {
+        "path": path,
+        "existed": True,
+        "backup_file": None,
+        "mode": stat.S_IMODE(st.st_mode),
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+    }
+
+
 def _atomic_write(path: str, content: str, orig_stat=None) -> None:
     d = os.path.dirname(path) or "."
     if d:
@@ -313,7 +332,7 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
                 manifest["files"].append(entry)
             for pc in plan.get("perm_changes", []):
                 p = pc["path"]
-                entry = _file_snapshot(p, snap_dir)
+                entry = _perm_snapshot(p)
                 if entry is None:
                     entry = {"path": p, "existed": False, "backup_file": None, "mode": None, "uid": None, "gid": None}
                 manifest["files"].append(entry)
@@ -468,7 +487,10 @@ def rollback(snapshot_id, force=False):
         for entry in m.get("files", []):
             p = entry["path"]
             if entry["existed"]:
-                shutil.copy2(entry["backup_file"], p)
+                # A perm-only change never had its content backed up (see _perm_snapshot) -- there is
+                # nothing to copy back, only the mode/ownership to restore.
+                if entry.get("backup_file"):
+                    shutil.copy2(entry["backup_file"], p)
                 os.chmod(p, entry["mode"])
                 if _is_root():
                     try:

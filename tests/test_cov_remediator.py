@@ -160,6 +160,21 @@ def test_file_snapshot_ignores_chown_errors(env, monkeypatch):
     assert remediator._file_snapshot(str(source), str(env / "snap"))["existed"] is True
 
 
+def test_perm_snapshot_missing_file_returns_none(env):
+    assert remediator._perm_snapshot(str(env / "missing.conf")) is None
+
+
+def test_perm_snapshot_records_metadata_without_copying_content(env):
+    """Regression (SW-07): a perm-only change never touches content, so its snapshot must not duplicate
+    potentially sensitive file content (e.g. /etc/shadow's password hashes) into the backup directory."""
+    source = env / "shadow"
+    source.write_text("root:$6$hash:...\n", encoding="utf-8")
+    entry = remediator._perm_snapshot(str(source))
+    assert entry["existed"] is True and entry["path"] == str(source)
+    assert entry["backup_file"] is None
+    assert entry["mode"] == stat.S_IMODE(source.stat().st_mode)
+
+
 def test_atomic_write_creates_directories_and_file(env):
     target = env / "new" / "dir" / "file.conf"
     remediator._atomic_write(str(target), "hello\n")
@@ -565,6 +580,31 @@ def test_rollback_ignores_chown_errors(env, monkeypatch):
     monkeypatch.setattr(remediator, "_is_root", lambda: True)
     monkeypatch.setattr(remediator.os, "chown", deny, raising=False)
     assert remediator.rollback(applied["snapshot_id"])["ok"] is True
+
+
+def test_rollback_restores_mode_without_copying_backed_up_content_for_a_perm_only_change(env, monkeypatch):
+    """Regression (SW-07): a perm-only change must never put a copy of the file's content in the backup
+    directory, and rollback must still restore the mode correctly from metadata alone."""
+    target = env / "shadow"
+    target.write_text("root:$6$hash:...\n", encoding="utf-8")
+    os.chmod(target, 0o600)
+    _register(monkeypatch, "fix_perm", {"perm_changes": [{"path": str(target), "mode": 0o640}]})
+    applied = remediator.apply("fix_perm", confirm=True, runner=Runner())
+    assert applied["ok"] is True
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    snap_dir = os.path.join(remediator._bdir(), applied["snapshot_id"])
+    with open(os.path.join(snap_dir, "manifest.json")) as f:
+        manifest = json.load(f)
+    assert manifest["files"][0]["backup_file"] is None
+    # nothing under the snapshot directory holds a copy of the file's content
+    for _root, _dirs, files in os.walk(snap_dir):
+        assert "shadow" not in files
+
+    os.chmod(target, 0o644)  # simulate something else changing the mode before rollback
+    result = remediator.rollback(applied["snapshot_id"])
+    assert result["ok"] is True
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert target.read_text(encoding="utf-8") == "root:$6$hash:...\n"  # content was never touched either way
 
 
 def test_a_plan_that_only_runs_commands_is_never_considered_applied(env, monkeypatch):

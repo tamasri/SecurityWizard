@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import actions_network
 import actions_ssh
+import actions_system
 
 
 class TestSSHPreconditions:
@@ -304,3 +305,79 @@ class TestUfwBaselineNeverLooksAlreadyApplied:
         assert plan["file_changes"] == []
         assert set(plan["snapshot_paths"]) == set(actions_network._UFW_STATE_FILES)
         assert plan["commands"]  # the actual change must still be present
+
+
+class TestPermPlanNeverRelaxes:
+    """Regression (SW-07): a target mode that is stricter than or equal to the file's current permissions is
+    safe to apply, but one that would GRANT a bit not already present -- even while also removing another
+    bit -- relaxes access beyond what the file already had, contradicting these actions' own documented
+    "safe because it only tightens access" claim."""
+
+    def _plan(self, current_mode):
+        import stat as stat_module
+
+        fake_st = type("FakeStat", (), {"st_mode": stat_module.S_IFREG | current_mode})()
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.stat", return_value=fake_st),
+        ):
+            return actions_system._build_fix_perm_shadow()
+
+    def test_already_stricter_than_target_is_left_alone(self):
+        plan = self._plan(0o600)  # /etc/shadow's target is 0640; 0600 is already stricter
+        assert plan["perm_changes"] == []
+        assert plan["warnings"]
+
+    def test_looser_than_target_is_tightened(self):
+        plan = self._plan(0o644)  # strictly looser than 0640 in every bit
+        assert plan["perm_changes"] == [{"path": "/etc/shadow", "mode": 0o640}]
+        assert plan["warnings"] == []
+
+    def test_exactly_the_target_mode_is_a_no_op(self):
+        plan = self._plan(0o640)
+        assert plan["perm_changes"] == [{"path": "/etc/shadow", "mode": 0o640}]
+        assert plan["warnings"] == []
+
+    def test_a_mixed_mode_that_would_add_a_new_bit_is_left_alone(self):
+        plan = self._plan(0o604)  # has world-read (not in target) but lacks group-read (which target adds)
+        assert plan["perm_changes"] == []
+        assert plan["warnings"]
+
+
+class TestSysctlRollbackRestoresExactPriorValues:
+    """Regression (SW-07): deleting the generated sysctl.d file does not, by itself, restore any runtime
+    value -- "sysctl --system"/"-p" only ever (re-)applies keys still listed in some config file, so a key
+    that disappears from every file simply keeps whatever value it was last set to, forever."""
+
+    def test_inverse_commands_restore_each_keys_captured_prior_value(self):
+        def fake_run_cmd(args):
+            if args[:2] == ["sysctl", "-n"]:
+                key = args[2]
+                return 0, f"OLD-{key}\n", ""
+            return 0, "", ""
+
+        with (
+            patch.object(actions_system, "_is_container_or_multihomed", return_value=False),
+            patch.object(actions_system, "run_cmd", side_effect=fake_run_cmd),
+        ):
+            plan = actions_system._build_sysctl_baseline()
+        settings = dict(actions_system._sysctl_settings())
+        assert plan["commands"] == [["sysctl", "-p", actions_system._SYSCTL_PATH]]
+        inverse_keys = {cmd[2].split("=")[0] for cmd in plan["inverse_commands"]}
+        assert inverse_keys == set(settings.keys())
+        for cmd in plan["inverse_commands"]:
+            key, value = cmd[2].split("=", 1)
+            assert value == f"OLD-{key}"
+
+    def test_a_key_that_cannot_be_read_is_skipped_rather_than_guessed(self):
+        def fake_run_cmd(args):
+            if args[:2] == ["sysctl", "-n"]:
+                return 1, "", "sysctl: cannot stat"
+            return 0, "", ""
+
+        with (
+            patch.object(actions_system, "_is_container_or_multihomed", return_value=False),
+            patch.object(actions_system, "run_cmd", side_effect=fake_run_cmd),
+        ):
+            plan = actions_system._build_sysctl_baseline()
+        assert plan["inverse_commands"] == []
