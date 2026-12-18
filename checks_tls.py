@@ -61,7 +61,7 @@ def _probe_insecure(host: str, port: int, timeout: float = 5.0, connect: Optiona
     # validity is reported separately by check_certificate() (TLS-001). Disabling verification here is what
     # lets the cipher check still report something useful on a host whose certificate is already broken,
     # instead of failing with an unrelated SSL error.
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR
     ctx.check_hostname = False  # NOSONAR
     ctx.verify_mode = ssl.CERT_NONE  # NOSONAR
     return (connect or _connect)(host, port, ctx, timeout)
@@ -76,7 +76,7 @@ def probe_weak_version(
     # protocol version at all), so a hostname/chain mismatch on the same certificate must not be allowed to
     # produce a false "refused" result for a reason that has nothing to do with the protocol version.
     # Nothing sent here is sensitive and no data from the connection is trusted.
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR
     ctx.check_hostname = False  # NOSONAR
     ctx.verify_mode = ssl.CERT_NONE  # NOSONAR
     try:
