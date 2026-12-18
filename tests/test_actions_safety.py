@@ -161,6 +161,77 @@ class TestPlanDeterminism:
             assert plan1["blockers"] == plan2["blockers"]
 
 
+class TestFindAuthorizedKeys:
+    """Regression (SW-06/R06): the key type was assumed to always be the second whitespace-separated token
+    (i.e. that every line has a leading options field), so an ordinary key line -- by far the common case --
+    had its real key-type token discarded and the base64 key blob checked against key_prefixes instead, which
+    can never match."""
+
+    def _with_content(self, content):
+        with (
+            patch.object(actions_ssh, "read_text", return_value=content),
+            patch.object(actions_ssh.glob, "glob", return_value=[]),
+        ):
+            return actions_ssh._find_authorized_keys()
+
+    def test_ordinary_key_line_with_no_options_is_recognized(self):
+        assert self._with_content("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGVOREDACTED user@host\n") is True
+
+    def test_key_line_with_leading_options_is_still_recognized(self):
+        content = 'command="/bin/true",no-port-forwarding ssh-rsa AAAAB3NzaC1yc2EAAAADREDACTED user@host\n'
+        assert self._with_content(content) is True
+
+    def test_comment_and_blank_lines_are_ignored(self):
+        assert self._with_content("# a comment\n\n") is False
+
+    def test_no_recognized_key_type_anywhere_returns_false(self):
+        assert self._with_content("not-a-key some-data\n") is False
+
+
+class TestRewriteSSHDConfig:
+    """Regression (SW-06/R19): the comment-out regex was case-sensitive, even though sshd matches directive
+    keywords case-insensitively, and did not track Match blocks, so it also disabled a deliberately scoped
+    per-connection override instead of only the global default."""
+
+    def _rewrite(self, main_content, dropins=None):
+        dropins = dropins or {}
+
+        def fake_read_text(path, default=""):
+            if path == "/etc/ssh/sshd_config":
+                return main_content
+            return dropins.get(path, default)
+
+        with (
+            patch.object(actions_ssh, "read_text", side_effect=fake_read_text),
+            patch.object(actions_ssh.glob, "glob", return_value=sorted(dropins.keys())),
+        ):
+            return actions_ssh._rewrite_sshd_config("PermitRootLogin", "prohibit-password")
+
+    def test_a_preexisting_lowercase_keyword_is_commented_out_too(self):
+        new_content = self._rewrite("permitrootlogin yes\nPort 22\n")[0]["new_content"]
+        assert "# permitrootlogin yes" in new_content
+        assert "PermitRootLogin prohibit-password" in new_content
+
+    def test_a_keyword_inside_a_match_block_is_left_alone(self):
+        content = "PermitRootLogin yes\nMatch User deploy\n    PermitRootLogin yes\n"
+        new_content = self._rewrite(content)[0]["new_content"]
+        lines = new_content.splitlines()
+        assert lines[0] == "# PermitRootLogin yes"
+        assert "    PermitRootLogin yes" in lines  # untouched: a deliberate per-connection override
+        assert "PermitRootLogin prohibit-password" in new_content
+
+    def test_the_new_line_is_still_inserted_before_the_first_match_block(self):
+        content = "Port 22\nMatch User deploy\n    PasswordAuthentication yes\n"
+        lines = self._rewrite(content)[0]["new_content"].splitlines()
+        match_idx = next(i for i, line in enumerate(lines) if line.strip().lower().startswith("match"))
+        assert lines.index("PermitRootLogin prohibit-password") < match_idx
+
+    def test_dropin_files_follow_the_same_rules(self):
+        changes = self._rewrite("Port 22\n", dropins={"/etc/ssh/sshd_config.d/custom.conf": "permitrootlogin yes\n"})
+        dropin = next(c for c in changes if c["path"] == "/etc/ssh/sshd_config.d/custom.conf")
+        assert "# permitrootlogin yes" in dropin["new_content"]
+
+
 class TestDockerUserIsolationContent:
     """Regression (SW-05): inserting/replacing the managed DOCKER-USER chain used to wrap it in its own
     "*filter ... COMMIT", nesting a second table inside the file's existing one and corrupting it."""

@@ -33,14 +33,17 @@ def _find_authorized_keys():
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
-            # Strip options before key type
-            if " " in stripped:
-                parts = stripped.split(None, 1)
-                candidate = parts[1] if len(parts) > 1 else stripped
-            else:
-                candidate = stripped
-            for prefix in key_prefixes:
-                if candidate.startswith(prefix):
+            # An authorized_keys line is either "<key-type> <base64-key> [comment]" or, with leading options,
+            # "<options> <key-type> <base64-key> [comment]". The ordinary, far more common first form has no
+            # options at all, so the key type is the FIRST token, not (as previously assumed) the second --
+            # that assumption silently discarded the key type of every ordinary line and checked the base64
+            # blob against key_prefixes instead, which can never match.
+            tokens = stripped.split(None, 2)
+            candidates = [tokens[0]] if tokens else []
+            if len(tokens) > 1:
+                candidates.append(tokens[1])
+            for candidate in candidates:
+                if any(candidate.startswith(prefix) for prefix in key_prefixes):
                     return True
     return False
 
@@ -54,11 +57,19 @@ def _rewrite_sshd_config(keyword, value):
     main_path = "/etc/ssh/sshd_config"
     main_content = read_text(main_path, default="")
 
-    # Comment out existing keyword lines
-    pattern = re.compile(r"^(\s*)" + re.escape(keyword) + r"\b", re.MULTILINE)
+    # sshd matches directive keywords case-insensitively, so the comment-out below must too -- a pre-existing
+    # lowercase "permitrootlogin yes" was otherwise left active and uncommented alongside our new line, which
+    # sshd would still apply (first occurrence wins), making the change silently ineffective. A keyword inside
+    # a Match block is also a deliberate, narrower override of the global default for matching connections; it
+    # must be left alone rather than commented out as if it were a stale duplicate of the setting we are
+    # changing globally.
+    pattern = re.compile(r"^(\s*)" + re.escape(keyword) + r"\b", re.IGNORECASE)
     new_lines = []
+    in_match_block = False
     for line in main_content.splitlines():
-        if pattern.match(line):
+        if line.strip().lower().startswith("match"):
+            in_match_block = True
+        if not in_match_block and pattern.match(line):
             new_lines.append("# " + line)
         else:
             new_lines.append(line)
@@ -83,8 +94,11 @@ def _rewrite_sshd_config(keyword, value):
     for dp in dropins:
         dp_content = read_text(dp, default="")
         dp_new_lines = []
+        dp_in_match_block = False
         for line in dp_content.splitlines():
-            if pattern.match(line):
+            if line.strip().lower().startswith("match"):
+                dp_in_match_block = True
+            if not dp_in_match_block and pattern.match(line):
                 dp_new_lines.append("# " + line)
             else:
                 dp_new_lines.append(line)
