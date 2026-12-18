@@ -320,6 +320,30 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
             with open(os.path.join(snap_dir, "manifest.json"), "w") as f:
                 json.dump(manifest, f, indent=2)
             out["snapshot_id"] = os.path.basename(snap_dir)
+
+            # Arm the dead-man switch here, before any mutation runs, not after: the snapshot above is already
+            # durable, so a crash anywhere between this point and the final "applied" below still leaves a
+            # recovery schedule behind (recover_deadman() reverts it on the next startup). Arming only after the
+            # mutation ran left a window where a crash mid-change had nothing to revert it.
+            deadman_token = None
+            if info.get("risky_remote") or plan.get("risky_remote"):
+                deadman_token = "DM-" + remediation_id
+                minutes = info.get("deadman_minutes") or plan.get("deadman_minutes") or 5
+                deadline = time.time() + minutes * 60.0
+
+                def _revert():
+                    rollback(out["snapshot_id"], force=True)
+
+                deadman.arm(
+                    deadman_token,
+                    _revert,
+                    minutes,
+                    _bdir(),
+                    info={"snapshot_id": out["snapshot_id"], "remediation_id": remediation_id},
+                )
+                out["deadman_token"] = deadman_token
+                out["deadline"] = deadline
+
             for fc in plan.get("file_changes", []):
                 p = fc["path"]
                 try:
@@ -334,6 +358,10 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
                 out["output"].append("validate " + shlex.join(cmd) + " rc=" + str(rc))
                 if rc != 0:
                     rollback(out["snapshot_id"], force=True)
+                    if deadman_token:
+                        deadman.confirm(deadman_token, _bdir())
+                        out.pop("deadman_token", None)
+                        out.pop("deadline", None)
                     out["message"] = "validation failed, rolled back"
                     return out
             for cmd in plan.get("commands", []):
@@ -345,6 +373,10 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
                     out["output"].append(se)
                 if rc != 0:
                     rb = rollback(out["snapshot_id"], force=True)
+                    if deadman_token:
+                        deadman.confirm(deadman_token, _bdir())
+                        out.pop("deadman_token", None)
+                        out.pop("deadline", None)
                     if rb.get("ok"):
                         out["message"] = "command failed, rolled back: " + shlex.join(cmd)
                     else:
@@ -357,23 +389,6 @@ def apply(remediation_id: str, confirm: bool = False, runner=None, precondition=
                     return out
             out["ok"] = True
             out["message"] = "applied"
-            if info.get("risky_remote") or plan.get("risky_remote"):
-                token = "DM-" + remediation_id
-                minutes = info.get("deadman_minutes") or plan.get("deadman_minutes") or 5
-                deadline = time.time() + minutes * 60.0
-
-                def _revert():
-                    rollback(out["snapshot_id"], force=True)
-
-                deadman.arm(
-                    token,
-                    _revert,
-                    minutes,
-                    _bdir(),
-                    info={"snapshot_id": out["snapshot_id"], "remediation_id": remediation_id},
-                )
-                out["deadman_token"] = token
-                out["deadline"] = deadline
     except Exception as e:
         logger.exception("apply(%s) failed", remediation_id)
         out["message"] = str(e)

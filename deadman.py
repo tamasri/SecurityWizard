@@ -11,6 +11,7 @@ The timer is injectable (``timer_factory``) so tests can use a fake clock.
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from typing import Callable, Dict, List, Optional
@@ -52,6 +53,11 @@ def arm(
     factory = timer_factory or _default_timer_factory
     timer = factory(minutes * 60.0, lambda: _revert(token, revert_callable, backup_dir))
     with _lock:
+        # Re-arming an already-armed token must not leave the old timer thread running: it would still fire and
+        # revert on its own schedule even after this (or a later confirm()) replaces or cancels the new one.
+        old_timer = _timers.pop(token, None)
+        if old_timer is not None:
+            old_timer.cancel()
         _timers[token] = timer
     states = get_state(backup_dir)
     states[token] = dict(info or {}, armed=True, deadline=time.time() + minutes * 60.0)
@@ -102,21 +108,24 @@ def _revert(token: str, revert_callable: Callable[[], None], backup_dir: str) ->
 def _persist(states: Dict[str, dict], backup_dir: str) -> None:
     path = _state_path(backup_dir)
     os.makedirs(backup_dir, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(states, f, indent=2)
+    # Atomic replace: a crash mid-write must never leave deadman.json truncated or half-written, since
+    # recover_pending() on the next startup trusts this file to find every change still awaiting confirmation.
+    fd, tmp = tempfile.mkstemp(dir=backup_dir, prefix=".deadman-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(states, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def _remove_persisted(token: str, backup_dir: str) -> None:
-    path = _state_path(backup_dir)
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            states = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return
+    states = get_state(backup_dir)
     if token in states:
         del states[token]
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(states, f, indent=2)
+        _persist(states, backup_dir)
 
 
 def recover_pending(

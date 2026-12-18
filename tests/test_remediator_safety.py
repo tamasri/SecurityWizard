@@ -122,6 +122,34 @@ def test_ordinary_changes_do_not_arm_the_dead_man(env, monkeypatch):
     assert result["ok"] is True and "deadman_token" not in result and armed == []
 
 
+def test_dead_man_is_armed_before_the_mutation_runs(env, monkeypatch):
+    """Regression: arming only after the mutation ran left a crash-before-arm window where the change was
+    already live but nothing was scheduled to recover it. The snapshot is durable as soon as arm() can see it,
+    so arming must happen right after it, before any command (the actual risky mutation) runs."""
+    order = []
+    monkeypatch.setattr(
+        remediator.deadman, "arm", lambda token, revert, minutes, bdir, info=None: order.append("armed")
+    )
+    _register(monkeypatch, "ssh_order", {"commands": [["true"]], "risky_remote": True})
+    result = remediator.apply("ssh_order", confirm=True, runner=lambda cmd: order.append("command-ran") or (0, "", ""))
+    assert result["ok"] is True
+    assert order == ["armed", "command-ran"]
+
+
+def test_a_failing_command_on_a_risky_change_cancels_the_already_armed_dead_man(env, monkeypatch):
+    """A command failure is handled synchronously (rolled back right away), so the pending auto-revert for it
+    must be cancelled too -- otherwise it would redundantly fire later against an already-restored snapshot."""
+    armed = _arm_spy(monkeypatch)
+    confirmed = []
+    monkeypatch.setattr(remediator.deadman, "confirm", lambda token, bdir: confirmed.append(token) or True)
+    _register(monkeypatch, "ssh_fail", {"commands": [["false"]], "risky_remote": True})
+    result = remediator.apply("ssh_fail", confirm=True, runner=lambda cmd: (1, "", "boom"))
+    assert result["ok"] is False
+    assert "deadman_token" not in result and "deadline" not in result
+    assert armed and armed[0][0] == "DM-ssh_fail"
+    assert confirmed == ["DM-ssh_fail"]
+
+
 def test_every_real_ssh_and_firewall_action_is_protected():
     """The shipped actions that can cut the connection must declare it in their plan and have an anti-lockout check."""
     import importlib

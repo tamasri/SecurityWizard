@@ -39,6 +39,19 @@ def test_state_is_merged_not_overwritten(tmp_path):
     deadman.confirm("DM-second", str(tmp_path))
 
 
+def test_rearming_the_same_token_cancels_the_previous_timer(tmp_path):
+    """Regression: a second arm() for the same token used to leave the first timer thread running in the
+    background, so it could still fire its own revert later even after a confirm() meant to cancel the second
+    one -- silently undoing a change the operator had just confirmed (R08)."""
+    deadman.arm("DM-dup", lambda: None, 5, str(tmp_path), timer_factory=FakeTimer, info={"snapshot_id": "s1"})
+    first_timer = deadman._timers["DM-dup"]
+    deadman.arm("DM-dup", lambda: None, 5, str(tmp_path), timer_factory=FakeTimer, info={"snapshot_id": "s2"})
+    assert first_timer.cancelled is True
+    assert deadman._timers["DM-dup"] is not first_timer
+    assert deadman.get_state(str(tmp_path))["DM-dup"]["snapshot_id"] == "s2"
+    deadman.confirm("DM-dup", str(tmp_path))
+
+
 def test_get_state_handles_missing_and_corrupt_files(tmp_path):
     assert deadman.get_state(str(tmp_path)) == {}
     (tmp_path / "deadman.json").write_text("not json", encoding="utf-8")
