@@ -16,7 +16,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from common import STATUS_CRITICAL, STATUS_INFO, STATUS_PASS, STATUS_WARNING, make_check, skipped_check
+from common import STATUS_CRITICAL, STATUS_INFO, STATUS_PASS, STATUS_WARNING, make_check, run_cmd, skipped_check
 from envdetect import detect_environment
 
 logger = logging.getLogger("securitywizard")
@@ -122,7 +122,21 @@ def check_traefik_limits(patterns: Optional[List[str]] = None) -> dict:
     )
 
 
-def check_nginx_limits(patterns: Optional[List[str]] = None) -> dict:
+def _nginx_service_active(runner=None) -> Optional[bool]:
+    """Return True if systemd reports the nginx service active, False if not, None if systemctl is unavailable.
+
+    A disabled/masked nginx with no active socket cannot exhaust connections or memory, so an otherwise
+    unconfigured nginx.conf poses no real resilience risk while the service stays inactive.
+    """
+    if runner is None:
+        runner = run_cmd
+    result = runner(["systemctl", "is-active", "nginx"], timeout=10.0)
+    if result.not_found or result.timed_out:
+        return None
+    return result.stdout.strip() == "active"
+
+
+def check_nginx_limits(patterns: Optional[List[str]] = None, runner=None) -> dict:
     """RES-002: Nginx rate limiting, connection limiting, request-size and timeout configuration."""
     title = "Nginx rate limiting, request-size and timeout configuration"
     what = (
@@ -165,6 +179,13 @@ def check_nginx_limits(patterns: Optional[List[str]] = None) -> dict:
         status, current = STATUS_WARNING, "Missing: " + ", ".join(missing)
     else:
         status, current = STATUS_CRITICAL, "Missing: " + ", ".join(missing)
+
+    if missing and _nginx_service_active(runner) is False:
+        status = STATUS_INFO
+        current = "nginx service is not active, so these missing settings pose no live resilience risk: " + ", ".join(
+            missing
+        )
+
     return make_check(
         "RES-002",
         CATEGORY,

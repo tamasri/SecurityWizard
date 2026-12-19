@@ -4,29 +4,17 @@
   'use strict';
 
   var STR = {
-    en: {
-      loginTitle: 'Sign in to SecurityWizard', username: 'Username', password: 'Password', signIn: 'Sign in', signingIn: 'Signing in...',
-      loginFailed: 'Wrong username or password.', tooMany: 'Too many attempts, please wait a minute.', failed: 'Something went wrong.',
-      bannerText: 'You are using the default credentials. Please change them.', changeNow: 'Change now', later: 'Remind me later',
-      account: 'Account', logout: 'Sign out', changeTitle: 'Change credentials', current: 'Current password', newUser: 'New username (optional)',
-      newPass: 'New password (at least 8 characters)', confirmPass: 'Confirm new password', save: 'Save', cancel: 'Cancel',
-      mismatch: 'The new passwords do not match.', saved: 'Credentials updated.', hint: 'Default credentials were printed in the server console when it first started.'
-    },
-    ar: {
-      loginTitle: 'تسجيل الدخول إلى SecurityWizard', username: 'اسم المستخدم', password: 'كلمة المرور', signIn: 'دخول', signingIn: 'جارٍ الدخول...',
-      loginFailed: 'اسم المستخدم أو كلمة المرور غير صحيحة.', tooMany: 'محاولات كثيرة، يرجى الانتظار دقيقة.', failed: 'حدث خطأ ما.',
-      bannerText: 'أنت تستخدم بيانات الدخول الافتراضية. يُرجى تغييرها.', changeNow: 'غيّرها الآن', later: 'ذكّرني لاحقاً',
-      account: 'الحساب', logout: 'تسجيل الخروج', changeTitle: 'تغيير بيانات الدخول', current: 'كلمة المرور الحالية', newUser: 'اسم مستخدم جديد (اختياري)',
-      newPass: 'كلمة المرور الجديدة (8 أحرف على الأقل)', confirmPass: 'تأكيد كلمة المرور الجديدة', save: 'حفظ', cancel: 'إلغاء',
-      mismatch: 'كلمتا المرور الجديدتان غير متطابقتين.', saved: 'تم تحديث بيانات الدخول.', hint: 'طُبعت بيانات الدخول الافتراضية في طرفية الخادم عند أول تشغيل.'
-    }
+    loginTitle: 'Sign in to SecurityWizard', username: 'Username', password: 'Password', signIn: 'Sign in', signingIn: 'Signing in...',
+    loginFailed: 'Wrong username or password.', tooMany: 'Too many attempts, please wait a minute.', failed: 'Something went wrong.',
+    bannerText: 'You are using the default credentials. Please change them.', changeNow: 'Change now', later: 'Remind me later',
+    account: 'Account', logout: 'Sign out', changeTitle: 'Change credentials', current: 'Current password', newUser: 'New username (optional)',
+    newPass: 'New password (at least 8 characters)', confirmPass: 'Confirm new password', save: 'Save', cancel: 'Cancel',
+    mismatch: 'The new passwords do not match.', saved: 'Credentials updated.', hint: 'Default credentials were printed in the server console when it first started.'
   };
 
   var current = null;      // last /api/auth/state response
-  var refreshers = [];     // functions that re-render text when the language changes
 
-  function lang() { return document.documentElement.lang === 'ar' ? 'ar' : 'en'; }
-  function s(key) { return STR[lang()][key]; }
+  function s(key) { return STR[key]; }
   function el(tag, attrs) {
     var node = document.createElement(tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -37,7 +25,7 @@
     for (var i = 2; i < arguments.length; i++) { if (arguments[i]) { node.appendChild(arguments[i]); } }
     return node;
   }
-  function bind(node, key) { node.textContent = s(key); refreshers.push(function () { node.textContent = s(key); }); return node; }
+  function bind(node, key) { node.textContent = s(key); return node; }
   function session(key, value) { try { if (value === undefined) { return sessionStorage.getItem(key); } sessionStorage.setItem(key, value); } catch (e) { /* storage unavailable */ } return null; }
 
   function request(method, path, body) {
@@ -159,7 +147,6 @@
 
   function init() {
     document.addEventListener('sw:unauthorized', function () { if (!overlay) { showLogin(); } });
-    new MutationObserver(function () { refreshers.forEach(function (fn) { fn(); }); }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
     refresh();
   }
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); } else { init(); }

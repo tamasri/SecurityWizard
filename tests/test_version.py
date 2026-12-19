@@ -15,14 +15,17 @@ SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
 def test_version_is_semver_two_zero_zero():
     assert SEMVER.match(common.__version__)
-    assert common.__version__ == "2.1.0"
+    assert common.__version__ == "2.2.0"
     assert main.app.version == common.__version__
 
 
 def test_version_is_served_and_shown():
     auth.reset_for_tests()
     with TestClient(main.app, base_url="http://127.0.0.1:8443") as client:
-        assert client.get("/api/version").json() == {"version": common.__version__}
+        body = client.get("/api/version").json()
+        assert body["version"] == common.__version__
+        assert body["changelog"] == common.CHANGELOG_SUMMARY
+        assert body["changelog"], "the version popup needs something to show"
         footer = client.get("/").text
     assert "© 2026 SecurityWizard" in footer or "&copy; 2026 SecurityWizard" in footer
     assert 'id="app-version"' in footer

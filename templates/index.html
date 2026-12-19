@@ -14,11 +14,19 @@
 
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">&#9670;</span>
+      <svg class="brand-mark" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="shieldGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" class="shield-grad-start"></stop>
+            <stop offset="1" class="shield-grad-end"></stop>
+          </linearGradient>
+        </defs>
+        <path fill="url(#shieldGrad)" d="M12 2 3 5v6c0 5 3.8 9.4 9 11 5.2-1.6 9-6 9-11V5l-9-3Z"></path>
+        <path fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8.4 12.3l2.3 2.3 4.6-4.9"></path>
+      </svg>
       <h1 data-i18n="app.title">SecurityWizard</h1>
     </div>
     <div class="topbar-actions">
-      <button id="lang-toggle" class="btn btn-ghost" type="button" data-i18n="lang.toggle">العربية</button>
       <button id="theme-toggle" class="btn btn-ghost" type="button" data-i18n="theme.toggle">Theme</button>
       <span id="account-slot"></span>
     </div>
@@ -150,7 +158,15 @@
   <footer id="site-footer" class="site-footer">
     <span class="copyright">&copy; 2026 SecurityWizard</span>
     <span class="footer-sep" aria-hidden="true"></span>
-    <span id="app-version" class="version-badge" aria-label="Version">v2.1.0</span>
+    <button type="button" id="app-version" class="version-badge" aria-haspopup="dialog" aria-controls="version-popover">v2.2.0</button>
   </footer>
+
+  <dialog id="version-popover" class="popover" aria-labelledby="version-popover-title">
+    <div class="popover-head">
+      <strong id="version-popover-title" data-i18n="version.whatsNew">What's new</strong>
+      <button type="button" class="btn btn-ghost popover-close" data-close="version-popover" aria-label="Close">&times;</button>
+    </div>
+    <div id="version-popover-body" class="popover-body"></div>
+  </dialog>
 </body>
 </html>

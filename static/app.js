@@ -3,71 +3,38 @@
 (function () {
   'use strict';
 
-  var I18N = {
-    en: {
-      'app.title': 'SecurityWizard', 'lang.toggle': 'العربية', 'theme.toggle': 'Theme',
-      'score.title': 'Security score', 'score.notScanned': 'Not scanned yet',
-      'score.hint': 'Run a scan to see how this server is doing.', 'score.how': 'How is this calculated?',
-      'score.formulaIntro': 'Each scored check counts once: PASS = 1, WARNING = 0.5, CRITICAL = 0. INFO and SKIPPED checks are left out. The score is the sum divided by the number of scored checks.',
-      'score.noScored': 'No scored checks', 'score.good': 'Good', 'score.fair': 'Needs attention', 'score.poor': 'At risk',
-      'scan.run': 'Run scan', 'scan.running': 'Scanning', 'scan.done': 'Scan finished', 'scan.failed': 'Scan failed',
-      'export.title': 'Export', 'search.placeholder': 'Search checks',
-      'sev.critical': 'Critical', 'sev.warning': 'Warning', 'sev.info': 'Info', 'sev.pass': 'Pass', 'sev.skipped': 'Skipped',
-      'results.title': 'Results', 'results.empty': 'No results yet. Run a scan to start.', 'results.noMatch': 'No checks match the current filters.',
-      'col.id': 'ID', 'col.check': 'Check', 'col.status': 'Status', 'col.why': 'Why it matters', 'col.current': 'Current value', 'col.actions': 'Actions',
-      'cat.all': 'All', 'details': 'Details', 'preview': 'Preview fix', 'noFix': 'No automatic fix',
-      'history.title': 'Scan history', 'history.empty': 'No saved scans yet.', 'history.older': 'Older', 'history.newer': 'Newer', 'history.compare': 'Compare',
-      'history.load': 'Open', 'history.score': 'Score', 'history.pickTwo': 'Pick two different scans to compare.',
-      'diff.new': 'New findings', 'diff.resolved': 'Resolved', 'diff.changed': 'Changed status', 'diff.delta': 'Score change', 'diff.none': 'None',
-      'backups.title': 'Backups and rollback', 'backups.empty': 'No backups yet. A backup is created automatically before every change.',
-      'backups.rollback': 'Roll back', 'backups.confirm': 'Restore the files from this backup?',
-      'common.close': 'Close', 'common.copy': 'Copy', 'common.copied': 'Copied',
-      'detail.what': 'What it checks', 'detail.risk': 'Why it matters', 'detail.current': 'Current value', 'detail.recommended': 'Recommended value',
-      'detail.evidence': 'Evidence', 'detail.accepted': 'Accepted risk (from the configuration)', 'detail.command': 'Command used', 'detail.manual': 'Manual command', 'detail.refs': 'References',
-      'fix.title': 'Fix preview', 'fix.confirm': 'I reviewed the changes and want to apply them.', 'fix.apply': 'Apply fix', 'fix.keep': 'Keep this change',
-      'fix.blocked': 'This fix cannot be applied', 'fix.warnings': 'Warnings', 'fix.commands': 'Commands that will run', 'fix.files': 'File changes',
-      'fix.perms': 'Permission changes', 'fix.noChanges': 'No file or command changes.', 'fix.result': 'Result', 'fix.applied': 'Applied. A backup was created.',
-      'fix.dryRunOnly': 'Apply is disabled: the server runs in dry-run-only mode (set SECURITYWIZARD_DRY_RUN_ONLY=0 to allow changes).',
-      'fix.readOnly': 'Apply is disabled: the server runs in read-only mode.', 'fix.needRoot': 'Applying needs root privileges.',
-      'fix.deadman': 'Safety timer: this change will be reverted automatically in {time} unless you keep it.',
-      'fix.deadmanExpired': 'The safety timer expired: the change was reverted.', 'fix.kept': 'The change was kept.',
-      'mode.dryRun': 'Dry-run only: fixes can be previewed but not applied.', 'mode.readOnly': 'Read-only mode: changes and rollbacks are disabled.',
-      'mode.notRoot': 'Not running as root: some checks will be skipped or incomplete.', 'mode.authOff': 'Authentication is disabled.',
-      'err.generic': 'Something went wrong', 'err.rate': 'Too many requests, please wait a moment.',
-      'status.skippedReason': 'Skipped'
-    },
-    ar: {
-      'app.title': 'SecurityWizard', 'lang.toggle': 'English', 'theme.toggle': 'المظهر',
-      'score.title': 'درجة الأمان', 'score.notScanned': 'لم يتم الفحص بعد',
-      'score.hint': 'شغّل فحصاً لمعرفة حالة هذا الخادم.', 'score.how': 'كيف تُحسب الدرجة؟',
-      'score.formulaIntro': 'كل فحص محتسب يُعدّ مرة واحدة: ناجح = 1، تحذير = 0.5، حرج = 0. تُستثنى الفحوص المعلوماتية والمتخطاة. الدرجة هي المجموع مقسوماً على عدد الفحوص المحتسبة.',
-      'score.noScored': 'لا توجد فحوص محتسبة', 'score.good': 'جيدة', 'score.fair': 'تحتاج اهتماماً', 'score.poor': 'معرّضة للخطر',
-      'scan.run': 'ابدأ الفحص', 'scan.running': 'جارٍ الفحص', 'scan.done': 'اكتمل الفحص', 'scan.failed': 'فشل الفحص',
-      'export.title': 'تصدير', 'search.placeholder': 'ابحث في الفحوص',
-      'sev.critical': 'حرج', 'sev.warning': 'تحذير', 'sev.info': 'معلومة', 'sev.pass': 'ناجح', 'sev.skipped': 'متخطى',
-      'results.title': 'النتائج', 'results.empty': 'لا توجد نتائج بعد. ابدأ فحصاً.', 'results.noMatch': 'لا توجد فحوص تطابق عوامل التصفية الحالية.',
-      'col.id': 'المعرّف', 'col.check': 'الفحص', 'col.status': 'الحالة', 'col.why': 'سبب الأهمية', 'col.current': 'القيمة الحالية', 'col.actions': 'إجراءات',
-      'cat.all': 'الكل', 'details': 'التفاصيل', 'preview': 'معاينة الإصلاح', 'noFix': 'لا يوجد إصلاح تلقائي',
-      'history.title': 'سجل الفحوص', 'history.empty': 'لا توجد فحوص محفوظة بعد.', 'history.older': 'الأقدم', 'history.newer': 'الأحدث', 'history.compare': 'قارن',
-      'history.load': 'فتح', 'history.score': 'الدرجة', 'history.pickTwo': 'اختر فحصين مختلفين للمقارنة.',
-      'diff.new': 'نتائج جديدة', 'diff.resolved': 'تمت معالجتها', 'diff.changed': 'تغيّرت حالتها', 'diff.delta': 'تغيّر الدرجة', 'diff.none': 'لا شيء',
-      'backups.title': 'النسخ الاحتياطية والتراجع', 'backups.empty': 'لا توجد نسخ احتياطية بعد. تُنشأ نسخة تلقائياً قبل كل تغيير.',
-      'backups.rollback': 'تراجع', 'backups.confirm': 'استعادة الملفات من هذه النسخة؟',
-      'common.close': 'إغلاق', 'common.copy': 'نسخ', 'common.copied': 'تم النسخ',
-      'detail.what': 'ما الذي يفحصه', 'detail.risk': 'سبب الأهمية', 'detail.current': 'القيمة الحالية', 'detail.recommended': 'القيمة الموصى بها',
-      'detail.evidence': 'الأدلة', 'detail.accepted': 'مخاطرة مقبولة (من ملف الإعدادات)', 'detail.command': 'الأمر المستخدم', 'detail.manual': 'الأمر اليدوي', 'detail.refs': 'المراجع',
-      'fix.title': 'معاينة الإصلاح', 'fix.confirm': 'راجعت التغييرات وأريد تطبيقها.', 'fix.apply': 'طبّق الإصلاح', 'fix.keep': 'أبقِ هذا التغيير',
-      'fix.blocked': 'لا يمكن تطبيق هذا الإصلاح', 'fix.warnings': 'تحذيرات', 'fix.commands': 'الأوامر التي ستُنفَّذ', 'fix.files': 'تغييرات الملفات',
-      'fix.perms': 'تغييرات الصلاحيات', 'fix.noChanges': 'لا توجد تغييرات في الملفات أو الأوامر.', 'fix.result': 'النتيجة', 'fix.applied': 'تم التطبيق. أُنشئت نسخة احتياطية.',
-      'fix.dryRunOnly': 'التطبيق معطّل: الخادم يعمل في وضع المعاينة فقط (اضبط SECURITYWIZARD_DRY_RUN_ONLY=0 للسماح بالتغييرات).',
-      'fix.readOnly': 'التطبيق معطّل: الخادم يعمل في وضع القراءة فقط.', 'fix.needRoot': 'التطبيق يتطلب صلاحيات الجذر.',
-      'fix.deadman': 'مؤقّت أمان: سيتم التراجع عن هذا التغيير تلقائياً خلال {time} ما لم تُبقِه.',
-      'fix.deadmanExpired': 'انتهى مؤقّت الأمان: جرى التراجع عن التغيير.', 'fix.kept': 'تم الإبقاء على التغيير.',
-      'mode.dryRun': 'وضع المعاينة فقط: يمكن معاينة الإصلاحات دون تطبيقها.', 'mode.readOnly': 'وضع القراءة فقط: التغييرات والتراجع معطّلة.',
-      'mode.notRoot': 'لا يعمل بصلاحيات الجذر: ستُتخطى بعض الفحوص أو تكون ناقصة.', 'mode.authOff': 'المصادقة معطّلة.',
-      'err.generic': 'حدث خطأ ما', 'err.rate': 'طلبات كثيرة، يرجى الانتظار قليلاً.',
-      'status.skippedReason': 'متخطى'
-    }
+  var STRINGS = {
+    'app.title': 'SecurityWizard', 'theme.toggle': 'Theme',
+    'score.title': 'Security score', 'score.notScanned': 'Not scanned yet',
+    'score.hint': 'Run a scan to see how this server is doing.', 'score.how': 'How is this calculated?',
+    'score.formulaIntro': 'Each scored check counts once: PASS = 1, WARNING = 0.5, CRITICAL = 0. INFO and SKIPPED checks are left out. The score is the sum divided by the number of scored checks.',
+    'score.noScored': 'No scored checks', 'score.good': 'Good', 'score.fair': 'Needs attention', 'score.poor': 'At risk',
+    'scan.run': 'Run scan', 'scan.running': 'Scanning', 'scan.done': 'Scan finished', 'scan.failed': 'Scan failed',
+    'export.title': 'Export', 'search.placeholder': 'Search checks',
+    'sev.critical': 'Critical', 'sev.warning': 'Warning', 'sev.info': 'Info', 'sev.pass': 'Pass', 'sev.skipped': 'Skipped',
+    'results.title': 'Results', 'results.empty': 'No results yet. Run a scan to start.', 'results.noMatch': 'No checks match the current filters.',
+    'col.id': 'ID', 'col.check': 'Check', 'col.status': 'Status', 'col.why': 'Why it matters', 'col.current': 'Current value', 'col.actions': 'Actions',
+    'cat.all': 'All', 'details': 'Details', 'preview': 'Preview fix', 'noFix': 'No automatic fix',
+    'history.title': 'Scan history', 'history.empty': 'No saved scans yet.', 'history.older': 'Older', 'history.newer': 'Newer', 'history.compare': 'Compare',
+    'history.load': 'Open', 'history.score': 'Score', 'history.pickTwo': 'Pick two different scans to compare.',
+    'diff.new': 'New findings', 'diff.resolved': 'Resolved', 'diff.changed': 'Changed status', 'diff.delta': 'Score change', 'diff.none': 'None',
+    'backups.title': 'Backups and rollback', 'backups.empty': 'No backups yet. A backup is created automatically before every change.',
+    'backups.rollback': 'Roll back', 'backups.confirm': 'Restore the files from this backup?',
+    'common.close': 'Close', 'common.copy': 'Copy', 'common.copied': 'Copied',
+    'detail.what': 'What it checks', 'detail.risk': 'Why it matters', 'detail.current': 'Current value', 'detail.recommended': 'Recommended value',
+    'detail.evidence': 'Evidence', 'detail.accepted': 'Accepted risk (from the configuration)', 'detail.command': 'Command used', 'detail.manual': 'Manual command', 'detail.refs': 'References',
+    'fix.title': 'Fix preview', 'fix.confirm': 'I reviewed the changes and want to apply them.', 'fix.apply': 'Apply fix', 'fix.keep': 'Keep this change',
+    'fix.blocked': 'This fix cannot be applied', 'fix.warnings': 'Warnings', 'fix.commands': 'Commands that will run', 'fix.files': 'File changes',
+    'fix.perms': 'Permission changes', 'fix.noChanges': 'No file or command changes.', 'fix.result': 'Result', 'fix.applied': 'Applied. A backup was created.',
+    'fix.dryRunOnly': 'Apply is disabled: the server runs in dry-run-only mode (set SECURITYWIZARD_DRY_RUN_ONLY=0 to allow changes).',
+    'fix.readOnly': 'Apply is disabled: the server runs in read-only mode.', 'fix.needRoot': 'Applying needs root privileges.',
+    'fix.deadman': 'Safety timer: this change will be reverted automatically in {time} unless you keep it.',
+    'fix.deadmanExpired': 'The safety timer expired: the change was reverted.', 'fix.kept': 'The change was kept.',
+    'mode.dryRun': 'Dry-run only: fixes can be previewed but not applied.', 'mode.readOnly': 'Read-only mode: changes and rollbacks are disabled.',
+    'mode.notRoot': 'Not running as root: some checks will be skipped or incomplete.', 'mode.authOff': 'Authentication is disabled.',
+    'err.generic': 'Something went wrong', 'err.rate': 'Too many requests, please wait a moment.',
+    'status.skippedReason': 'Skipped',
+    'version.whatsNew': "What's new", 'version.noChangelog': 'No changelog available.'
   };
 
   var REFERENCES = {
@@ -84,7 +51,7 @@
 
   var SEVERITIES = ['CRITICAL', 'WARNING', 'INFO', 'PASS', 'SKIPPED'];
   var state = {
-    lang: 'en', status: null, result: null, scanId: null, tab: 'all', search: '',
+    status: null, result: null, scanId: null, tab: 'all', search: '',
     severities: { CRITICAL: true, WARNING: true, INFO: true, PASS: true, SKIPPED: true },
     scanning: false, pollTimer: null, fix: null, deadmanTimer: null
   };
@@ -92,7 +59,7 @@
   // ---- helpers -----------------------------------------------------------------------------
   function $(id) { return document.getElementById(id); }
   function t(key, vars) {
-    var s = (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+    var s = STRINGS[key] || key;
     if (vars) { Object.keys(vars).forEach(function (k) { s = s.replace('{' + k + '}', vars[k]); }); }
     return s;
   }
@@ -149,15 +116,12 @@
   }
   function fail(err) { notice(err && err.message ? err.message : t('err.generic'), 'error'); }
 
-  // ---- language and theme ------------------------------------------------------------------
+  // ---- theme ---------------------------------------------------------------------------------
   function applyI18n() {
-    document.documentElement.lang = state.lang;
-    document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
     document.querySelectorAll('[data-i18n]').forEach(function (n) { n.textContent = t(n.getAttribute('data-i18n')); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach(function (n) { n.setAttribute('placeholder', t(n.getAttribute('data-i18n-placeholder'))); });
     renderAll();
   }
-  function setLang(lang) { state.lang = lang === 'ar' ? 'ar' : 'en'; store('sw-lang', state.lang); applyI18n(); }
   function initTheme() {
     var saved = store('sw-theme');
     if (saved === 'dark' || saved === 'light') { document.documentElement.setAttribute('data-theme', saved); }
@@ -188,10 +152,30 @@
   function loadStatus() {
     return api('GET', '/api/status').then(function (s) { state.status = s; renderMode(); }).catch(function () { /* login may be required */ });
   }
+  var lastVersionInfo = null;
   function loadVersion() {
     fetch('/api/version', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
       if (d && d.version) { $('app-version').textContent = 'v' + d.version; }
+      if (d) { lastVersionInfo = d; }
     }).catch(function () { /* keep the built-in text */ });
+  }
+  function openVersionPopover() {
+    var dlg = $('version-popover'), btn = $('app-version'), body = $('version-popover-body');
+    clear(body);
+    var changelog = lastVersionInfo && lastVersionInfo.changelog;
+    if (changelog && changelog.length) {
+      var ul = document.createElement('ul');
+      changelog.forEach(function (line) { var li = document.createElement('li'); li.textContent = line; ul.appendChild(li); });
+      body.appendChild(ul);
+    } else {
+      var p = document.createElement('p');
+      p.textContent = t('version.noChangelog');
+      body.appendChild(p);
+    }
+    var rect = btn.getBoundingClientRect();
+    dlg.style.insetBlockEnd = (window.innerHeight - rect.top + 8) + 'px';
+    dlg.style.insetInlineStart = Math.max(8, Math.min(rect.left, window.innerWidth - 316)) + 'px';
+    if (typeof dlg.show === 'function') { dlg.show(); } else { dlg.setAttribute('open', ''); }
   }
 
   // ---- score -----------------------------------------------------------------------------------
@@ -488,7 +472,7 @@
   var historyItems = [], backupItems = [];
   function loadHistory() { return api('GET', '/api/history').then(function (d) { historyItems = d.scans || []; renderHistory(); }).catch(function () { /* not authorised yet */ }); }
   function loadBackups() { return api('GET', '/api/backups').then(function (d) { backupItems = d.backups || []; renderBackups(); }).catch(function () { /* not authorised yet */ }); }
-  function fmtDate(v) { try { var d = new Date(v); return isNaN(d.getTime()) ? String(v || '') : d.toLocaleString(state.lang === 'ar' ? 'ar' : undefined); } catch (e) { return String(v || ''); } }
+  function fmtDate(v) { try { var d = new Date(v); return isNaN(d.getTime()) ? String(v || '') : d.toLocaleString(); } catch (e) { return String(v || ''); } }
 
   function renderHistory() {
     var list = $('history-list'), empty = $('history-empty');
@@ -570,11 +554,7 @@
 
   // ---- wiring ---------------------------------------------------------------------------------------------------------------
   function init() {
-    var saved = store('sw-lang');
-    if (saved === 'ar' || saved === 'en') { state.lang = saved; }
-    else if ((navigator.language || '').toLowerCase().indexOf('ar') === 0) { state.lang = 'ar'; }
     initTheme();
-    $('lang-toggle').addEventListener('click', function () { setLang(state.lang === 'ar' ? 'en' : 'ar'); });
     $('theme-toggle').addEventListener('click', toggleTheme);
     $('scan-btn').addEventListener('click', startScan);
     $('search').addEventListener('input', function (e) { state.search = e.target.value.trim().toLowerCase(); renderResults(); });
@@ -588,6 +568,15 @@
     });
     document.querySelectorAll('[data-close]').forEach(function (b) {
       b.addEventListener('click', function () { var d = $(b.getAttribute('data-close')); if (d.open) { d.close(); } });
+    });
+    $('app-version').addEventListener('click', openVersionPopover);
+    document.addEventListener('click', function (e) {
+      var dlg = $('version-popover');
+      if (dlg.open && e.target !== $('app-version') && !dlg.contains(e.target)) { dlg.close(); }
+    });
+    document.addEventListener('keydown', function (e) {
+      var dlg = $('version-popover');
+      if (e.key === 'Escape' && dlg.open) { dlg.close(); }
     });
     $('fix-modal').addEventListener('close', stopDeadman);
     $('fix-confirm').addEventListener('change', function (e) { $('fix-apply').disabled = !e.target.checked || !!applyDisabledReason(); });

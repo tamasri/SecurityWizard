@@ -102,6 +102,34 @@ def test_nginx_missing_two_items_is_still_a_warning(tmp_path):
     assert result["status"] == STATUS_WARNING
 
 
+def test_nginx_missing_everything_but_service_inactive_is_informational_not_critical(tmp_path):
+    path = _write(tmp_path, "nginx.conf", "http {\n  server_name example.com;\n}\n")
+    inactive_runner = lambda args, timeout=10.0: SimpleNamespace(  # noqa: E731
+        returncode=3, stdout="inactive\n", stderr="", timed_out=False, not_found=False
+    )
+    result = checks_resilience.check_nginx_limits(patterns=[path], runner=inactive_runner)
+    assert result["status"] == STATUS_INFO
+    assert "not active" in result["current_value"]
+
+
+def test_nginx_missing_everything_with_service_active_stays_critical(tmp_path):
+    path = _write(tmp_path, "nginx.conf", "http {\n  server_name example.com;\n}\n")
+    active_runner = lambda args, timeout=10.0: SimpleNamespace(  # noqa: E731
+        returncode=0, stdout="active\n", stderr="", timed_out=False, not_found=False
+    )
+    result = checks_resilience.check_nginx_limits(patterns=[path], runner=active_runner)
+    assert result["status"] == STATUS_CRITICAL
+
+
+def test_nginx_service_check_unavailable_keeps_original_status(tmp_path):
+    path = _write(tmp_path, "nginx.conf", "http {\n  server_name example.com;\n}\n")
+    missing_systemctl = lambda args, timeout=10.0: SimpleNamespace(  # noqa: E731
+        returncode=127, stdout="", stderr="command not found", timed_out=False, not_found=True
+    )
+    result = checks_resilience.check_nginx_limits(patterns=[path], runner=missing_systemctl)
+    assert result["status"] == STATUS_CRITICAL
+
+
 # ---- RES-003: Stalwart (best effort) ----------------------------------------------------------------------------
 
 

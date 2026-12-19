@@ -22,7 +22,7 @@ import history
 import remediator
 import scanner
 import security
-from common import __version__
+from common import CHANGELOG_SUMMARY, __version__
 
 logger = logging.getLogger("securitywizard")
 
@@ -186,7 +186,7 @@ async def health():
 
 @app.get("/api/version")
 async def version():
-    return {"version": __version__}
+    return {"version": __version__, "changelog": CHANGELOG_SUMMARY}
 
 
 @app.get("/api/auth/state")

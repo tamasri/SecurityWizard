@@ -7,7 +7,7 @@ with a preview, a backup, a rollback and a safety timer for changes that could l
 * Runs on the server itself and listens on `127.0.0.1` only. Reach it through an SSH tunnel.
 * Locked by default: a login is required, with generated credentials that you can change at any time.
 * Understands container-heavy hosts (Docker, Coolify, Traefik, Kubernetes, WireGuard) instead of treating them as noise.
-* English and Arabic interface (right-to-left aware), light and dark themes, no external assets at runtime.
+* English interface, light and dark themes, no external assets at runtime.
 
 ## What it checks
 

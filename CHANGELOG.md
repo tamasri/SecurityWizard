@@ -3,6 +3,37 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-19
+
+### Removed
+- **Arabic interface and RTL support.** The dashboard is English-only now: the language toggle, the Arabic
+  string tables in `app.js` and `account.js`, the `dir="rtl"` switching, and the Arabic font fallback are gone.
+
+### Added
+- **Docker-socket allowlist by image** (`DOC-003`): an entry in `[allow].docker_sock_containers` can now match
+  `image` (tag-insensitive) instead of, or in addition to, a fixed container `name`, so a container whose name is
+  randomly generated on every run (such as a build-helper container) can still be durably allowlisted.
+- **Version popup**: clicking the version badge shows a short summary of what changed in the current release.
+
+### Fixed
+- **Resilience checks now consider whether the service is actually running.** `RES-002` (Nginx) no longer reports
+  CRITICAL for missing rate/size/timeout settings in a config file belonging to a service that systemd reports as
+  inactive — there is no live listener to exhaust.
+- **SW-21** `_evaluate_sshd_config_permissions()` returns WARNING instead of silently treating a read failure as safe.
+- **SW-22** Pentest targets on link-local/cloud-metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254/128`)
+  are rejected.
+- **SW-23** `check_origin_allowed()` strips the port before comparing against `ALLOWED_HOSTS`, matching
+  `check_host_allowed`.
+- **SW-24** `/api/login` runs off the event loop and credential fields have an explicit max length.
+- **SW-25** `/api/health` reports 503/degraded when startup couldn't rearm a safety timer; `apply()`/`rollback()`
+  refuse read-only mode directly rather than relying on another check to catch it.
+- **SW-26** `setup.sh` pins `pip` and installs `requirements.txt` with `--require-hashes`.
+- **SW-27** `GET /api/deadman` returns each pending change's actual deadline, not just a bare token; the dashboard
+  shows a persistent countdown banner for it.
+- **SW-28** CI runs on every push and pull request (not just manually), every job can fail the build, and every
+  GitHub Action is pinned to a commit hash.
+- **SW-29** `NET-003`'s firewall-rule suggestions use the SSH port(s) detected from `sshd_config`, not a hardcoded 22.
+
 ## [2.1.0] - 2026-11-22
 
 ### Added

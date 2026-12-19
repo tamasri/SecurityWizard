@@ -65,7 +65,7 @@ def test_api_status_not_dry_run_only(monkeypatch):
 
 
 def test_ui_explains_why_fix_buttons_are_missing_or_disabled():
-    """The explanations live in the dashboard script (English and Arabic dictionaries)."""
+    """The explanations live in the dashboard script's string table."""
     js_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "app.js")
     with open(js_path, "r", encoding="utf-8") as f:
         js = f.read()
