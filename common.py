@@ -11,7 +11,6 @@ logger = logging.getLogger("securitywizard")
 #: Short, human-readable highlights of the current release, shown in the dashboard's version popup.
 #: Kept in sync with CHANGELOG.md's entry for __version__, but trimmed to the few lines worth surfacing in the UI.
 CHANGELOG_SUMMARY: List[str] = [
-    "The dashboard is English-only now; the Arabic interface and right-to-left layout were removed.",
     "Docker-socket allowlist can now match by image, not only by container name, for containers "
     "that get a random name each run.",
     "Resilience checks (Traefik/Nginx) recognize when a service isn't active before flagging it "

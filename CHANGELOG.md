@@ -5,10 +5,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [2.2.0] - 2026-12-19
 
-### Removed
-- **Arabic interface and RTL support.** The dashboard is English-only now: the language toggle, the Arabic
-  string tables in `app.js` and `account.js`, the `dir="rtl"` switching, and the Arabic font fallback are gone.
-
 ### Added
 - **Docker-socket allowlist by image** (`DOC-003`): an entry in `[allow].docker_sock_containers` can now match
   `image` (tag-insensitive) instead of, or in addition to, a fixed container `name`, so a container whose name is
@@ -118,7 +114,7 @@ All notable changes to this project are documented here. The format follows
 - Remediation engine with typed validators, backups, rollback, idempotency, a dead-man switch and anti-lockout preconditions.
 - Concurrent scans with per-module timeouts that never block the event loop.
 - Scan history with diff, and export to JSON, Markdown, SARIF and HTML.
-- New dependency-free dashboard in English and Arabic with filters, search, detail view and version footer.
+- New dependency-free dashboard with filters, search, detail view and version footer.
 - Tooling: `pyproject.toml`, pre-commit, a manually triggered CI workflow, a Dockerfile, and a pytest suite.
 
 ### Changed
